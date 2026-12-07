@@ -1,0 +1,16 @@
+user_groups:
+  root:
+    allowed_plans:
+      - null
+    forbidden_plans:
+      - ":^_"
+    allowed_devices:
+      - null
+  primary:
+    allowed_plans:
+      - biologic_ocv
+      - biologic_cv
+      - biologic_techniques
+    allowed_devices:
+      - biologic
+      - biologic.queue

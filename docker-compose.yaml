@@ -1,0 +1,45 @@
+services:
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--loglevel", "warning"]
+    restart: unless-stopped
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  queueserver:
+    build: .
+    init: true
+    restart: unless-stopped
+    environment:
+      SECOP_HOST: ${SECOP_HOST:-host.docker.internal}
+      SECOP_PORT: ${SECOP_PORT:-10809}
+      SECOP_CONNECT_TIMEOUT: ${SECOP_CONNECT_TIMEOUT:-30}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${QSERVER_CONTROL_PORT:-60615}:60615"
+      - "127.0.0.1:${QSERVER_INFO_PORT:-60625}:60625"
+    volumes:
+      - scan-data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from bluesky_queueserver.manager.comms import zmq_single_request; reply, error = zmq_single_request('status', zmq_server_address='tcp://127.0.0.1:60615', timeout=2000); assert not error and 'manager_state' in reply, (reply, error)"
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  redis-data:
+  scan-data:
