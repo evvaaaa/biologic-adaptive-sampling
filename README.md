@@ -12,7 +12,7 @@ From this directory (keep an existing `.env` and add any missing settings):
 cp .env.example .env
 python3 -c 'import secrets; print("TILED_API_KEY=" + secrets.token_hex(32))' >> .env
 printf 'LOCAL_UID=%s\nLOCAL_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
-mkdir -p tiled-data
+mkdir -p tiled-data out
 docker compose up -d --build
 docker compose exec queueserver qserver environment open
 docker compose exec queueserver qserver status
@@ -24,6 +24,11 @@ Wait for `worker_environment_exists=True` and `manager_state='idle'`.
   or leave **Follow latest** checked. Curves appear after acquisition completes.
 - **Tiled data browser:** [localhost:8000](http://localhost:8000).
 - Data persist in `tiled-data/`; keep the whole directory when backing up.
+
+The Docker-managed `scan-data` volume is mounted at `/data` in QueueServer.
+Despite its name, it stores worker metadata (`existing_plans_and_devices.yaml`)
+and SECoP logs, not the measured CV runs. Those live in `tiled-data/`;
+optimizer exports and HTML reports live in `out/`.
 
 Host ports can be changed in `.env`.
 
@@ -46,6 +51,10 @@ Starting the queue also runs any previously queued items.
 
 See [POTENTIOSTAT_SIMULATOR.md](POTENTIOSTAT_SIMULATOR.md) for the simulated
 features, how they combine, supported settings, and direct Python usage.
+
+## Play with adaptive scanning
+
+See [POTENTIOSTAT_ADAPTIVE_SCANNING.md](POTENTIOSTAT_ADAPTIVE_SCANNING.md) for details on the machine learning adaptive scans packaged here.
 
 ## Use real hardware
 

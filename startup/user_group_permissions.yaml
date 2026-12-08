@@ -11,6 +11,7 @@ user_groups:
       - biologic_ocv
       - biologic_cv
       - biologic_techniques
+      - biologic_cv_suggestions
     allowed_devices:
       - biologic
       - biologic.queue

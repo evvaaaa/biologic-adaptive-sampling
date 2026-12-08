@@ -20,13 +20,19 @@ services:
       SECOP_HOST: ${SECOP_HOST:-host.docker.internal}
       SECOP_PORT: ${SECOP_PORT:-10809}
       BLUESKY_ZMQ_PUBLISH: document-proxy:60605
+      BLUESKY_ZMQ_SUBSCRIBE: document-proxy:60606
+      TILED_URI: http://tiled:8000
+      NO_PROXY: tiled,localhost,127.0.0.1
+      no_proxy: tiled,localhost,127.0.0.1
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:${QSERVER_CONTROL_PORT:-60615}:60615"
       - "127.0.0.1:${QSERVER_INFO_PORT:-60625}:60625"
     volumes:
+      # Persistent worker metadata and SECoP logs; measured runs live in Tiled.
       - scan-data:/data
+      - ./out:/app/out
     depends_on:
       redis:
         condition: service_healthy

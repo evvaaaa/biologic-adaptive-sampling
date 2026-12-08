@@ -9,23 +9,40 @@ description = "Bluesky QueueServer plans for the BioLogic SECoP technique queue"
 requires-python = ">=3.12"
 dependencies = [
     "bluesky>=1.14",
+    "bluesky-adaptive[ax,queueserver]>=1.0.1",
     "bluesky-queueserver>=0.0.24",
     "bluesky-tiled-plugins[ragged]>=2.0.16",
     "matplotlib>=3.9",
     "numpy>=2",
+    "plotly>=6",
     "pydantic>=2",
+    "scipy>=1.12",
     "secop-ophyd>=0.21.4",
     "tiled[client,server]>=0.2.23",
+    "torch",
+    "botorch>=0.18",
+    "gpytorch",
 ]
 
 [project.optional-dependencies]
 dev = ["ruff"]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
 "biologic_queueserver.cv_plotting" = ["*.html"]
+"biologic_queueserver.optimizer" = ["*.html"]
 
 [tool.ruff]
 line-length = 100

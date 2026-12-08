@@ -9,7 +9,12 @@ from bluesky.callbacks.zmq import Publisher
 from ophyd_async.core import NotConnectedError, init_devices
 
 from biologic_queueserver.biologic import Biologic_potentiostat
-from biologic_queueserver.plans import biologic_cv, biologic_ocv, biologic_techniques  # noqa: F401
+from biologic_queueserver.plans import (  # noqa: F401
+    biologic_cv,
+    biologic_cv_suggestions,
+    biologic_ocv,
+    biologic_techniques,
+)
 from biologic_queueserver.simulation import SimulatedBiologic
 
 RE = RunEngine()

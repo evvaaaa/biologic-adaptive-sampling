@@ -174,3 +174,38 @@ def biologic_cv(
             md={**(md or {}), "requested_plan": "biologic_cv"},
         )
     )
+
+
+@parameter_annotation_decorator(_queue_annotation)
+def biologic_cv_suggestions(
+    suggestions: list[dict[str, Any]],
+    actuators: list[str],
+    sensors: list[str],
+    detector: BiologicQueueQueue,
+    experiment_id: str | None = None,
+    md: dict[str, Any] | None = None,
+) -> MsgGenerator[str]:
+    """Adapt one bluesky-adaptive suggestion to CV on the caller's detector."""
+    # The released runner supplies these three positional arguments. Scan settings
+    # are plan arguments, not movable actuators or independently triggered sensors.
+    if len(suggestions) != 1 or actuators or sensors:
+        raise ValueError("This playground accepts one suggestion and no actuators/sensors.")
+    suggestion = suggestions[0]
+    required = {"_id", "initial_potential", "lower_vertex_potential", "upper_vertex_potential"}
+    if set(suggestion) != required:
+        raise ValueError(f"A suggestion must contain exactly {sorted(required)}.")
+
+    # Preserve the runner's correlation UID so its listener can match this run.
+    return (
+        yield from biologic_cv(
+            detector,
+            initial_potential=suggestion["initial_potential"],
+            lower_vertex_potential=suggestion["lower_vertex_potential"],
+            upper_vertex_potential=suggestion["upper_vertex_potential"],
+            final_potential=suggestion["initial_potential"],
+            scan_rate=0.1,
+            step_size=0.002,
+            cycles=1,
+            md={**(md or {}), "optimizer_experiment": experiment_id},
+        )
+    )

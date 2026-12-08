@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>$title</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body {font: 15px system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; max-width: 1500px;}
+.table {overflow-x: auto;} table {border-collapse: collapse; font-size: 13px;}
+th, td {padding: .5rem; border: 1px solid #ddd; text-align: left;}
+th {background: #f1f5f9;} pre {white-space: pre-wrap;} .note {color: #475569;}
+</style></head><body>
+<h1>Adaptive CV experiment</h1><p>$title</p>
+<p><b>$completed / $trials trials completed</b> |
+$space_filling space-filling + $adaptive adaptive |
+$duration simulated acquisition seconds</p>
+<p class="note">Source: $source.
+Blue = space-filling; orange = adaptive. Initial dots sit inside each scan's voltage window.
+Curves show saved grid descriptors, not full-resolution CV trajectories.
+Missing measurements are not zero current.</p>
+$plot
+<h2>Observed peaks ($peak_count)</h2>
+<p class="note">Each panel groups nearby local maxima in measured scans. Gray curves show
+other scans with a resolved peak nearby; red highlights the largest observed peak
+prominence. This is a visual comparison, not a measurement of accuracy or a
+decomposition into independent chemical features.</p>
+<p>$no_peaks_message</p>
+$peak_plot
+<p class="note">The policy selects expected GP uncertainty reduction per simulated second.
+These predictions are not measured novelty or a count of discovered features.
+Initial scans have no adaptive score. The recorded mean current is not the selection criterion.
+$provenance_note</p>
+<h2>Trial settings and observations</h2><div class="table">
+$table
+</div><details><summary>Saved experiment configuration</summary>
+<pre>$config</pre></details></body></html>
