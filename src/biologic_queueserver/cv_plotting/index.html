@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BioLogic CV curves</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #f3f5f9; color: #172438; font: 15px system-ui, sans-serif; }
+main { max-width: 1160px; margin: 40px auto; padding: 0 24px; }
+h1 { margin-bottom: 8px; font-size: 28px; }
+.subtitle, #details, #message, #count { color: #526379; }
+.panel { margin-top: 24px; padding: 24px; border: 1px solid #dce2ea;
+         border-radius: 12px; background: white; }
+.controls { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+select, input[type=search], button { padding: 9px; border: 1px solid #bdc8d6;
+  border-radius: 6px; max-width: 100%; font: inherit; background: white; }
+#status { margin-left: auto; font-weight: 600; }
+#error { color: #ad2929; }
+svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+#legend { display: flex; gap: 20px; flex-wrap: wrap; }
+#details { overflow-wrap: anywhere; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+<h1>BioLogic CV curves</h1>
+<div class="subtitle">Current versus potential. History and live updates from Tiled.</div>
+<section class="panel">
+  <div class="controls">
+    <label>Search <input id="search" type="search" placeholder="Run ID, sample, scan parameters"
+      aria-label="Search CV runs"></label>
+    <button id="previous">Newer</button><button id="next">Older</button>
+    <span id="count"></span>
+  </div>
+  <div class="controls">
+    <label>Run <select id="runs" aria-label="CV run"></select></label>
+    <label><input id="follow" type="checkbox" checked> Follow latest</label>
+    <span id="status">Waiting</span>
+  </div>
+  <div id="message">Waiting for stored CV scans.</div>
+  <div id="error" role="alert"></div>
+  <svg id="plot" viewBox="0 0 960 500" role="img" aria-label="CV current versus potential"></svg>
+  <div id="legend"></div>
+  <p id="details"></p>
+</section>
+</main>
+<script>
+const select = document.getElementById('runs'), follow = document.getElementById('follow');
+const search = document.getElementById('search'), svg = document.getElementById('plot');
+const colors = ['#2166c9', '#d35d26', '#25855d', '#8e4cb5'];
+let selected = '', loaded = '', offset = 0, generation = 0, timer, busy = false;
+function element(tag, attrs, text) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  svg.appendChild(node);
+}
+function draw(run) {
+  svg.replaceChildren();
+  const legend = document.getElementById('legend');
+  legend.replaceChildren();
+  document.getElementById('status').textContent = run ? run.status : 'Waiting';
+  document.getElementById('details').textContent = run
+    ? new Date(run.time * 1000).toLocaleString() + ' | ' + run.uid
+      + ' | ' + JSON.stringify(run.parameters) : '';
+  document.getElementById('message').textContent = run
+    ? (run.reason || '') : 'No matching CV runs in Tiled.';
+  if (!run || !run.curves.length) return;
+  let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+  for (const curve of run.curves) {
+    for (let i = 0; i < curve.potential.length; i++) {
+      const x = curve.potential[i], y = curve.current[i] * 1e6;
+      xmin = Math.min(xmin, x); xmax = Math.max(xmax, x);
+      ymin = Math.min(ymin, y); ymax = Math.max(ymax, y);
+    }
+  }
+  if (xmin === xmax) { xmin -= 0.5; xmax += 0.5; }
+  const padding = Math.max((ymax - ymin) * 0.08, Math.abs(ymax) * 0.01, 1e-6);
+  ymin -= padding; ymax += padding;
+  const left = 85, right = 930, top = 25, bottom = 435;
+  const sx = x => left + (x - xmin) / (xmax - xmin) * (right - left);
+  const sy = y => bottom - (y - ymin) / (ymax - ymin) * (bottom - top);
+  for (let i = 0; i <= 5; i++) {
+    const x = xmin + (xmax - xmin) * i / 5, y = ymin + (ymax - ymin) * i / 5;
+    element('line', {x1:sx(x), x2:sx(x), y1:top, y2:bottom, stroke:'#e4e9f0'});
+    element('line', {x1:left, x2:right, y1:sy(y), y2:sy(y), stroke:'#e4e9f0'});
+    element('text', {x:sx(x), y:bottom+25, 'text-anchor':'middle', fill:'#526379',
+      'font-size':13}, Number(x.toPrecision(4)));
+    element('text', {x:left-12, y:sy(y)+4, 'text-anchor':'end', fill:'#526379',
+      'font-size':13}, Number(y.toPrecision(4)));
+  }
+  element('text', {x:(left+right)/2, y:490, 'text-anchor':'middle'}, 'Potential (V)');
+  element('text', {transform:'translate(20 230) rotate(-90)', 'text-anchor':'middle'},
+    'Current (uA)');
+  run.curves.forEach((curve, index) => {
+    const color = colors[index % colors.length];
+    const path = curve.potential.map((x, i) =>
+      (i ? 'L' : 'M') + sx(x).toFixed(2) + ',' + sy(curve.current[i]*1e6).toFixed(2)
+    ).join(' ');
+    element('path', {d:path, fill:'none', stroke:color, 'stroke-width':2});
+    if (curve.potential.length === 1)
+      element('circle', {cx:sx(curve.potential[0]), cy:sy(curve.current[0]*1e6), r:3, fill:color});
+    const label = document.createElement('span');
+    label.style.color = color;
+    label.textContent = curve.name + ' | ' + curve.potential.length + ' samples';
+    legend.appendChild(label);
+  });
+}
+async function get(url) {
+  const response = await fetch(url, {cache:'no-store', signal:AbortSignal.timeout(15000)});
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || 'HTTP ' + response.status);
+  return payload;
+}
+async function refresh() {
+  if (busy) return;
+  busy = true;
+  const request = generation;
+  try {
+    const payload = await get('/api/runs?' + new URLSearchParams({q:search.value, offset}));
+    if (request !== generation) return;
+    if (offset >= payload.total && offset) { offset = 0; generation++; return; }
+    document.getElementById('count').textContent = payload.total + ' CV runs';
+    document.getElementById('previous').disabled = offset === 0;
+    document.getElementById('next').disabled = offset + payload.runs.length >= payload.total;
+    if (follow.checked || !payload.runs.some(run => run.uid === selected))
+      selected = payload.runs.length ? payload.runs[0].uid : '';
+    select.replaceChildren();
+    for (const run of payload.runs) {
+      const option = document.createElement('option');
+      option.value = run.uid;
+      option.textContent = new Date(run.time*1000).toLocaleString() + ' | ' + run.label
+        + ' | ' + run.status;
+      option.selected = run.uid === selected;
+      select.appendChild(option);
+    }
+    const item = payload.runs.find(run => run.uid === selected);
+    const signature = item ? JSON.stringify(item) : 'empty';
+    if (signature !== loaded) {
+      if (!item) { draw(null); loaded = signature; }
+      else {
+        const run = await get('/api/curve?' + new URLSearchParams({uid:selected}));
+        if (request !== generation) return;
+        draw(run);
+        // A stop notification can precede REST visibility; retry pending arrays.
+        if (run.ready && run.status !== 'running') loaded = signature;
+      }
+    }
+    document.getElementById('error').textContent = '';
+  } catch (error) {
+    if (request === generation) {
+      document.getElementById('error').textContent = 'Tiled plot error: ' + error.message;
+      loaded = '';
+    }
+  } finally { busy = false; timer = setTimeout(refresh, request === generation ? 1000 : 0); }
+}
+function changed() { generation++; clearTimeout(timer); refresh(); }
+select.addEventListener('change', () => {
+  selected = select.value; follow.checked = false; changed();
+});
+follow.addEventListener('change', () => { if (follow.checked) offset = 0; changed(); });
+search.addEventListener('input', () => { offset = 0; loaded = ''; changed(); });
+document.getElementById('previous').onclick = () => { offset = Math.max(0,offset-20);
+  follow.checked = false; changed(); };
+document.getElementById('next').onclick = () => { offset += 20;
+  follow.checked = false; changed(); };
+refresh();
+</script>
+</body>
+</html>

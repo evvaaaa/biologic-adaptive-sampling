@@ -8,18 +8,24 @@ version = "0.1.0"
 description = "Bluesky QueueServer plans for the BioLogic SECoP technique queue"
 requires-python = ">=3.12"
 dependencies = [
-    "bluesky>=1.14,<2",
-    "bluesky-queueserver>=0.0.24,<0.1",
-    "matplotlib>=3.9,<4",
-    "numpy>=2,<3",
-    "secop-ophyd>=0.21.4,<0.22",
+    "bluesky>=1.14",
+    "bluesky-queueserver>=0.0.24",
+    "bluesky-tiled-plugins[ragged]>=2.0.16",
+    "matplotlib>=3.9",
+    "numpy>=2",
+    "pydantic>=2",
+    "secop-ophyd>=0.21.4",
+    "tiled[client,server]>=0.2.23",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff"]
+dev = ["ruff"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"biologic_queueserver.cv_plotting" = ["*.html"]
 
 [tool.ruff]
 line-length = 100
@@ -29,6 +35,3 @@ select = ["E", "F", "I", "B"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/biologic_queueserver/biologic.py" = ["E501", "I"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]

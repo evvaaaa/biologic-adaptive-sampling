@@ -1,0 +1,14 @@
+authentication:
+  allow_anonymous_access: true
+streaming_cache:
+  uri: redis://redis:6379/1
+  key_prefix: biologic
+trees:
+  - path: /
+    tree: tiled.catalog:from_uri
+    args:
+      uri: sqlite+aiosqlite:////storage/catalog.db
+      init_if_not_exists: true
+      writable_storage:
+        - duckdb:////storage/data.db
+        - /storage/arrays

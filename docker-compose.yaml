@@ -13,12 +13,13 @@ services:
 
   queueserver:
     build: .
+    image: biologic-queueserver-queueserver:latest
     init: true
     restart: unless-stopped
     environment:
       SECOP_HOST: ${SECOP_HOST:-host.docker.internal}
       SECOP_PORT: ${SECOP_PORT:-10809}
-      SECOP_CONNECT_TIMEOUT: ${SECOP_CONNECT_TIMEOUT:-30}
+      BLUESKY_ZMQ_PUBLISH: document-proxy:60605
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -28,6 +29,8 @@ services:
       - scan-data:/data
     depends_on:
       redis:
+        condition: service_healthy
+      tiled-writer:
         condition: service_healthy
     healthcheck:
       test:
@@ -39,6 +42,99 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
+
+  document-proxy:
+    image: biologic-queueserver-queueserver:latest
+    init: true
+    restart: unless-stopped
+    command:
+      - python
+      - -c
+      - "from bluesky.callbacks.zmq import Proxy; Proxy('0.0.0.0:60605', '0.0.0.0:60606').start()"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import socket; socket.create_connection(('127.0.0.1', 60605), timeout=2).close(); socket.create_connection(('127.0.0.1', 60606), timeout=2).close()"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  tiled:
+    image: biologic-queueserver-queueserver:latest
+    init: true
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    restart: unless-stopped
+    environment:
+      HOME: /tmp
+      TILED_SINGLE_USER_API_KEY: ${TILED_API_KEY:?Set TILED_API_KEY in .env}
+    command: ["tiled", "serve", "config", "/app/tiled.yml", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:${TILED_PORT:-8000}:8000"
+    volumes:
+      - ./tiled-data:/storage
+      - ./tiled.yml:/app/tiled.yml:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/v1/metadata/', timeout=2).close()"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  tiled-writer:
+    image: biologic-queueserver-queueserver:latest
+    init: true
+    restart: unless-stopped
+    command: ["python", "-m", "biologic_queueserver.tiled_writer"]
+    environment:
+      TILED_URI: http://tiled:8000
+      TILED_API_KEY: ${TILED_API_KEY:?Set TILED_API_KEY in .env}
+      BLUESKY_ZMQ_SUBSCRIBE: document-proxy:60606
+      NO_PROXY: tiled,localhost,127.0.0.1
+      no_proxy: tiled,localhost,127.0.0.1
+    depends_on:
+      document-proxy:
+        condition: service_healthy
+      tiled:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from pathlib import Path; assert Path('/tmp/tiled-writer-ready').exists()"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  web-plotter:
+    image: biologic-queueserver-queueserver:latest
+    init: true
+    restart: unless-stopped
+    command: ["python", "-m", "biologic_queueserver.cv_plotting"]
+    environment:
+      TILED_URI: http://tiled:8000
+      CV_PLOT_HOST: 0.0.0.0
+      NO_PROXY: tiled,localhost,127.0.0.1
+      no_proxy: tiled,localhost,127.0.0.1
+    ports:
+      - "127.0.0.1:${CV_PLOT_PORT:-8080}:8080"
+    depends_on:
+      tiled:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/api/runs', timeout=3).close()"
+      interval: 15s
+      timeout: 5s
+      retries: 3
 
 volumes:
   redis-data:

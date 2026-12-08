@@ -14,3 +14,5 @@ user_groups:
     allowed_devices:
       - biologic
       - biologic.queue
+      - simulation_biologic
+      - simulation_biologic.queue

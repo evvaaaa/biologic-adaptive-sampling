@@ -8,8 +8,8 @@ COPY pyproject.toml ./
 COPY src ./src
 RUN pip install --no-cache-dir . \
     && useradd --create-home --uid 10001 queueserver \
-    && mkdir -p /data \
-    && chown -R queueserver:queueserver /data
+    && mkdir -p /data /home/queueserver/.ipython/profile_default \
+    && chown -R queueserver:queueserver /data /home/queueserver/.ipython
 
 COPY --chown=queueserver:queueserver startup /home/queueserver/.ipython/profile_default/startup
 USER queueserver

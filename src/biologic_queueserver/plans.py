@@ -10,12 +10,13 @@ from bluesky_queueserver import parameter_annotation_decorator
 
 from .biologic import BiologicQueueQueue
 from .biologic import BiologicQueueQueue_Status_0_Enum as QueueStatus
+from .simulation import SimulatedBiologic
 
 _queue_annotation = {
     "parameters": {
         "detector": {
             "annotation": "BiologicQueue",
-            "devices": {"BiologicQueue": ["biologic.queue"]},
+            "devices": {"BiologicQueue": ["biologic.queue", "simulation_biologic.queue"]},
         }
     }
 }
@@ -49,7 +50,7 @@ def biologic_techniques(
     Parameters
     ----------
     detector : BiologicQueueQueue
-        The acquisition controller, normally ``biologic.queue``.
+        ``biologic.queue`` for hardware or ``simulation_biologic.queue`` for simulation.
     items : list[dict]
         SECoP queue items with ``technique`` and ``parameters`` keys.
         The server validates technique settings in SI units.
@@ -81,6 +82,7 @@ def biologic_techniques(
             "detectors": [detector.name],
             "techniques": json.loads(queued),
             "technique_ids": submitted_ids,
+            "biologic_simulation": isinstance(detector.parent, SimulatedBiologic),
         }
 
         @bpp.run_decorator(md=metadata)
