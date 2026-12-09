@@ -41,8 +41,7 @@ explicit = true
 where = ["src"]
 
 [tool.setuptools.package-data]
-"biologic_queueserver.cv_plotting" = ["*.html"]
-"biologic_queueserver.optimizer" = ["*.html"]
+"biologic_queueserver.dashboard" = ["static/*.html", "static/*.js", "static/*.css"]
 
 [tool.ruff]
 line-length = 100

@@ -117,27 +117,28 @@ services:
       timeout: 3s
       retries: 10
 
-  web-plotter:
+  dashboard:
     image: biologic-queueserver-queueserver:latest
     init: true
     restart: unless-stopped
-    command: ["python", "-m", "biologic_queueserver.cv_plotting"]
+    command: ["python", "-m", "biologic_queueserver.dashboard"]
     environment:
       TILED_URI: http://tiled:8000
-      CV_PLOT_HOST: 0.0.0.0
+      DASHBOARD_HOST: 0.0.0.0
+      DASHBOARD_PORT: 8080
+      DASHBOARD_OUT: /app/out
       NO_PROXY: tiled,localhost,127.0.0.1
       no_proxy: tiled,localhost,127.0.0.1
     ports:
-      - "127.0.0.1:${CV_PLOT_PORT:-8080}:8080"
-    depends_on:
-      tiled:
-        condition: service_healthy
+      - "127.0.0.1:${DASHBOARD_PORT:-8080}:8080"
+    volumes:
+      - ./out:/app/out:ro
     healthcheck:
       test:
         - CMD
         - python
         - -c
-        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/api/runs', timeout=3).close()"
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/healthz', timeout=3).close()"
       interval: 15s
       timeout: 5s
       retries: 3

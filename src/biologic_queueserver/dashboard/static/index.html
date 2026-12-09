@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adaptive CV dashboard</title><link rel="stylesheet" href="/style.css">
+<script src="/plotly.min.js" defer></script><script src="/app.js" defer></script>
+</head><body><main>
+<header><div class="eyebrow">BIOLOGIC · ADAPTIVE SAMPLING</div>
+<h1>CV dashboard</h1><p class="muted">Follow the experiment. Explore what each scan reveals.</p></header>
+<nav aria-label="Dashboard views"><button id="experiments-tab" aria-pressed="true">Experiments</button>
+<button id="runs-tab" aria-pressed="false">CV run history</button></nav>
+<section id="experiments-view">
+<div class="panel controls">
+<label>Search experiments<input id="experiment-search" type="search" placeholder="Experiment ID or settings"></label>
+<label class="grow">Experiment<select id="experiments" aria-label="Experiment"></select></label>
+<label class="inline"><input id="follow" type="checkbox" checked> Follow latest</label>
+<button id="experiment-newer">Newer</button><button id="experiment-older">Older</button>
+<span id="experiment-count" class="muted"></span>
+<button id="download" type="button" disabled>Download offline report</button>
+</div>
+<div id="experiment-error" role="alert" class="error"></div>
+<p id="empty" class="panel muted" hidden>No saved experiments yet. Start an adaptive scan to follow its progress.</p>
+<div id="experiment-content" hidden>
+<div class="metrics">
+<div class="panel"><span class="muted">Progress</span><strong id="progress">—</strong><progress id="progress-bar" max="1" value="0"></progress></div>
+<div class="panel"><span class="muted">Activity</span><strong id="activity">—</strong><span id="freshness" class="muted"></span></div>
+<div class="panel"><span class="muted">Acquisition time</span><strong id="duration">—</strong><span class="muted">simulated physical seconds</span></div>
+<div class="panel"><span class="muted">Scan phases</span><strong id="phases">—</strong><span class="muted">space-filling / adaptive</span></div>
+</div>
+<p id="current" class="muted"></p><p id="failure" class="error"></p>
+<section class="panel"><h2>Measured CV curves</h2>
+<p class="muted">Saved measurement grid in µA. Click legend entries to select scans; double-click to isolate one.</p>
+<div id="curves" class="plot"></div>
+<div class="controls"><label class="grow">Full-resolution scan<select id="raw-scans" aria-label="Full-resolution scan"></select></label>
+<button id="load-raw">Load from Tiled</button></div><p id="raw-message" class="muted" role="status"></p>
+<div id="raw-curves" class="plot" hidden></div></section>
+<section class="panel"><h2>Scan selection and learning</h2>
+<p class="muted">Blue: space-filling. Orange: adaptive. Selection scores predict uncertainty reduction per simulated second.</p>
+<div id="overview" class="plot"></div></section>
+<section class="panel"><h2 id="peak-heading">Observed peaks</h2>
+<p class="muted">Nearby resolved maxima in measured grid curves. Red highlights the largest observed prominence; gray shows other scans with a nearby resolved peak.</p>
+<p id="no-peaks" class="muted" hidden>No resolved peaks detected in the saved measurements.</p><div id="peaks" class="plot"></div></section>
+<section class="panel"><h2>Trial settings and observations</h2><p class="muted">Ax trial IDs are zero-based; scan numbers in plots start at 1.</p>
+<div class="table"><table id="trials"></table></div><p id="notes" class="muted"></p>
+<details><summary>Experiment configuration</summary><pre id="configuration"></pre></details></section>
+</div></section>
+<section id="runs-view" hidden><div class="panel">
+<h2>CV run history</h2><p class="muted">Full-resolution trajectories stored in Tiled, including standalone scans.</p>
+<div class="controls"><label>Search runs<input id="run-search" type="search" placeholder="Run ID, sample, parameters"></label>
+<button id="run-newer">Newer</button><button id="run-older">Older</button><span id="run-count" class="muted"></span></div>
+<div class="controls"><label class="grow">Run<select id="runs" aria-label="CV run"></select></label>
+<label class="inline"><input id="run-follow" type="checkbox" checked> Follow latest</label></div>
+<p id="run-status" class="muted"></p><p id="run-error" role="alert" class="error"></p><div id="run-plot" class="plot"></div>
+<pre id="run-details"></pre></div></section>
+</main></body></html>

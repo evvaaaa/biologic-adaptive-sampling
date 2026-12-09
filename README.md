@@ -20,15 +20,19 @@ docker compose exec queueserver qserver status
 
 Wait for `worker_environment_exists=True` and `manager_state='idle'`.
 
-- **CV plots:** [localhost:8080](http://localhost:8080). Search previous scans
-  or leave **Follow latest** checked. Curves appear after acquisition completes.
+- **Dashboard:** [localhost:8080](http://localhost:8080). Follow adaptive experiments,
+  compare CV curves and learning diagnostics, or browse previous experiments and
+  standalone CV runs. Curves update after each acquisition completes.
 - **Tiled data browser:** [localhost:8000](http://localhost:8000).
 - Data persist in `tiled-data/`; keep the whole directory when backing up.
 
 The Docker-managed `scan-data` volume is mounted at `/data` in QueueServer.
 Despite its name, it stores worker metadata (`existing_plans_and_devices.yaml`)
 and SECoP logs, not the measured CV runs. Those live in `tiled-data/`;
-optimizer exports and HTML reports live in `out/`.
+optimizer snapshots and exported HTML reports live in `out/`.
+
+See [DASHBOARD.md](DASHBOARD.md) for dashboard setup, historical browsing, and
+offline reports.
 
 Host ports can be changed in `.env`.
 

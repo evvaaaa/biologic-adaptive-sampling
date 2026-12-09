@@ -13,15 +13,9 @@ from scipy.stats import qmc
 
 from .model import candidate_scans, fit_response_model, information_rate, variance_reduction
 from .settings import CURRENT_KEYS, GRID, MIN_WIDTH, PARAMETERS, SCAN_RATE
+from .state import ExperimentState
 
 LOG = logging.getLogger(__name__)
-
-
-def save_json(path: Path, value: dict) -> None:
-    # Atomic replacement keeps the last good checkpoint if a write is interrupted.
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
-    temporary.replace(path)
 
 
 class ActiveLearningOptimizer(AxOptimizer):
@@ -75,10 +69,12 @@ class ActiveLearningOptimizer(AxOptimizer):
         )
         self.ax_client.configure_tracking_metrics(metric_names=[*CURRENT_KEYS, "scan_seconds"])
         self.checkpoint()
+        self.state = ExperimentState(output, self.experiment_id, self.config)
 
     def suggest(self, num_points: int | None = None) -> list[dict]:
         if num_points not in (None, 1) or self.pending:
             raise ValueError("This sequential playground supports one in-flight scan.")
+        self.state.publish(status="selecting", current_trial=None)
         if len(self.records) < self.initial:
             # First explore the feasible space without trusting an undertrained GP.
             parameters = self.candidates.pop(0)
@@ -105,6 +101,15 @@ class ActiveLearningOptimizer(AxOptimizer):
         trial = self.ax_client.attach_trial(parameters=parameters)
         self.pending[trial] = parameters
         self.selection[trial] = diagnostics
+        self.state.publish(
+            status="submitting",
+            current_trial={
+                "trial": trial,
+                "parameters": parameters,
+                **diagnostics,
+                "stage": "submitting",
+            },
+        )
         LOG.info("Suggest trial %s: %s %s", trial, parameters, diagnostics)
         return [{"_id": trial, **parameters}]
 
@@ -117,11 +122,13 @@ class ActiveLearningOptimizer(AxOptimizer):
         self.records.append(
             {
                 "trial": trial,
+                "run_uid": (self.state.data["current_trial"] or {}).get("run_uid"),
                 "parameters": self.pending.pop(trial),
                 "outcomes": {key: value for key, value in point.items() if key != "_id"},
                 **self.selection.pop(trial),
             }
         )
+        self.state.publish(status="ready", current_trial=None, records=self.records)
         # Save after EVERY successful ingestion, not just at program exit.
         self.checkpoint()
         LOG.info("Completed scan %s; checkpoint %s", len(self.records), self.checkpoint_path)
@@ -139,16 +146,6 @@ class ActiveLearningOptimizer(AxOptimizer):
         if completed and (len(self.records) != expected or len(run_uids) != expected):
             raise ValueError("Cannot export completed state without every requested scan.")
         stem = self.output / self.experiment_id
-        save_json(
-            stem.with_suffix(".runs.json"),
-            {
-                "experiment_id": self.experiment_id,
-                "completed": completed,
-                "config": self.config,
-                "run_uids": run_uids,
-                "records": self.records,
-            },
-        )
         self.checkpoint()
         if completed:
             destination = stem.with_suffix(".completed.json")
@@ -157,5 +154,6 @@ class ActiveLearningOptimizer(AxOptimizer):
             # Verify the native export is reloadable before calling it completed.
             Client.load_from_json_file(str(temporary))
             temporary.replace(destination)
+            self.state.publish(status="completed", current_trial=None, records=self.records)
             return destination
         return Path(self.checkpoint_path)

@@ -1,21 +1,13 @@
-"""CV web plotter. Reads history and live notifications from Tiled only."""
+"""Lazy Tiled access; saved experiments remain available without this backend."""
 
 import json
-import logging
-import os
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from importlib.resources import files
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
-from bluesky_tiled_plugins.streaming import subscribe_to_streams
 from tiled.client import from_uri
 from tiled.client.container import Container
-
-_HTML = files(__package__).joinpath("index.html").read_bytes()
 
 
 def _is_cv(start: dict[str, Any]) -> bool:
@@ -37,14 +29,29 @@ def _summary(uid: str, metadata: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-class CVPlotter:
+class TiledRuns:
     """Search Tiled run metadata and read the original buffered CV channels."""
 
-    def __init__(self, client: Container):
-        self.client = client
-        self._lock = threading.Lock()
+    def __init__(self, uri: str | None = None, client: Container | None = None):
+        self.uri = uri
+        self._client = client
+        self._curves: dict[str, dict] = {}
+        self._lock = threading.RLock()
         self._expires = 0.0
         self._runs: list[tuple[dict[str, Any], str]] = []
+
+    @property
+    def client(self):
+        if self._client is None:
+            if not self.uri:
+                raise RuntimeError(
+                    "Tiled is not configured. Saved experiment analytics are available."
+                )
+            client = from_uri(self.uri)
+            if not isinstance(client, Container):
+                raise TypeError("TILED_URI must target the run catalog.")
+            self._client = client
+        return self._client
 
     def invalidate(self, *args: Any) -> None:
         with self._lock:
@@ -66,12 +73,18 @@ class CVPlotter:
                             )
                         )
                 self._runs = sorted(runs, key=lambda row: row[0]["time"], reverse=True)
-                # Reconcile after missed notifications and Tiled/writer restarts.
+                # Reconcile acquisition writes and Tiled/writer restarts.
                 self._expires = time.monotonic() + 5
             matches = [run for run, text in self._runs if query.casefold() in text]
             return {"runs": matches[offset : offset + 20], "total": len(matches)}
 
     def curve(self, uid: str) -> dict[str, Any]:
+        with self._lock:
+            return self._curve(uid)
+
+    def _curve(self, uid: str) -> dict[str, Any]:
+        if uid in self._curves:
+            return self._curves[uid]
         run = self.client[uid]
         metadata = dict(run.metadata)
         if not _is_cv(metadata.get("start", {})):
@@ -117,81 +130,8 @@ class CVPlotter:
         result["ready"] = bool(result["curves"])
         if not result["ready"]:
             result["reason"] = result["reason"] or "Waiting for buffered CV arrays in Tiled."
+        if result["ready"] and result["status"] != "running":
+            if len(self._curves) >= 64:
+                self._curves.pop(next(iter(self._curves)))
+            self._curves[uid] = result
         return result
-
-
-def make_server(
-    plotter: CVPlotter, host: str = "127.0.0.1", port: int = 8080
-) -> ThreadingHTTPServer:
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            request = urlsplit(self.path)
-            status, content_type = 200, "application/json"
-            try:
-                query = parse_qs(request.query)
-                if request.path == "/":
-                    content_type, body = "text/html; charset=utf-8", _HTML
-                elif request.path == "/favicon.ico":
-                    status, body = 204, b""
-                elif request.path == "/api/runs":
-                    data = plotter.search(
-                        query.get("q", [""])[0], int(query.get("offset", ["0"])[0])
-                    )
-                    body = json.dumps(data, allow_nan=False).encode()
-                elif request.path == "/api/curve":
-                    uid = query.get("uid", [""])[0]
-                    if not uid or "/" in uid:
-                        raise ValueError("A run UID is required.")
-                    body = json.dumps(plotter.curve(uid), allow_nan=False).encode()
-                else:
-                    status, body = 404, b'{"error":"Not found"}'
-            except KeyError:
-                status, body = 404, b'{"error":"Run or channel not found in Tiled"}'
-                logging.getLogger(__name__).exception("Missing Tiled run or channel")
-            except ValueError as exc:
-                status, body = 400, json.dumps({"error": str(exc)}).encode()
-                logging.getLogger(__name__).exception("Invalid CV plot request or data")
-            except Exception:
-                # HTTP boundary: report upstream failure, never return an empty success.
-                logging.getLogger(__name__).exception("Tiled plot request failed")
-                status, body = 503, b'{"error":"Cannot read Tiled; see web-plotter logs"}'
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, format, *args):
-            logging.getLogger(__name__).debug(format, *args)
-
-    return ThreadingHTTPServer((host, port), Handler)
-
-
-def main() -> None:
-    logging.basicConfig(level=logging.INFO)
-    logging.getLogger("httpx2").setLevel(logging.WARNING)
-    client = from_uri(os.environ["TILED_URI"])
-    if not isinstance(client, Container):
-        raise TypeError("TILED_URI must target the run catalog.")
-    plotter = CVPlotter(client)
-    with (
-        subscribe_to_streams(
-            client,
-            plotter.invalidate,
-            streams={"primary": None},
-            metadata_filter=_is_cv,
-            on_run_stop=plotter.invalidate,
-            start=None,
-        ),
-        make_server(
-            plotter,
-            os.environ.get("CV_PLOT_HOST", "127.0.0.1"),
-            int(os.environ.get("CV_PLOT_PORT", "8080")),
-        ) as server,
-    ):
-        logging.info("CV plotter listening on %s:%s", *server.server_address)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass

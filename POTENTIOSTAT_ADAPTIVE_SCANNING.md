@@ -79,43 +79,43 @@ the policy maximizes**. The script specializes bluesky-adaptive's `AxOptimizer`
 to select scans using the current GP instead of fitting obsolete novelty scores
 or using default scalar-objective expected improvement.
 
-## Outputs and HTML plots
+## Outputs and dashboard
+
+Open the [dashboard](http://localhost:8080) to follow progress, overlay scan curves,
+and inspect selection scores, voltage windows, durations, observed peaks, and trial
+settings. The optimizer publishes state independently of the dashboard service.
 
 Every experiment has a unique ID and writes:
 
 - `out/<id>.partial.json`: native Ax Client checkpoint, updated after each scan.
-- `out/<id>.completed.json`: native Ax Client JSON, written only on successful
-  completion and verified by reloading.
-- `out/<id>.runs.json`: configuration, per-trial measurements, selection
-  diagnostics, phase labels, and ordered Tiled run UIDs.
-- `out/<id>.html`: self-contained interactive plots, generated after completion.
+- `out/<id>.completed.json`: native Ax Client export, verified on successful completion.
+- `out/<id>.runs.json`: versioned dashboard snapshot with configuration, measured
+  descriptors, per-trial Tiled run IDs, selection diagnostics, phase labels, and
+  current trial/lifecycle state. Written atomically at each stage.
+- `out/<id>.heartbeat.json`: activity timestamp, refreshed every three seconds.
 
-Open the HTML directly in a browser. It shows the scan settings and results,
-plus one plot per peak detected in the saved measurements. Each plot compares
-the scans that measured that peak and highlights the clearest observed peak.
-These are observed peaks, not a confirmed count of the simulator's underlying
-features; the saved curves have lower resolution than the raw CV measurements.
+The dashboard shows progress during acquisition. Buffered CV curves appear after
+acquisition finishes and Tiled stores the arrays. Saved grid curves and analytics
+remain available without Tiled; raw trajectories require the retained Tiled store.
+Observed peaks compare resolved maxima in the saved grid, not a confirmed count of
+underlying simulator features. Mean current is not the policy's selection score.
 
-To generate reports from existing clients without performing any new scans:
-
-```bash
-docker compose exec --user "$(id -u):$(id -g)" -e HOME=/tmp queueserver \
-  python -m biologic_queueserver.optimizer --report-only
-```
-
-This scans `--out` and prefers completed snapshots over their duplicate partial
-checkpoints. When the services are stopped, use the built image with the output mount:
+Offline HTML reports are now exported by the dashboard rather than the optimizer:
 
 ```bash
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$PWD/out:/app/out" biologic-queueserver-queueserver:latest \
-  python -m biologic_queueserver.optimizer --report-only
+docker compose run --rm --no-deps --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -v "$PWD/out:/app/out:rw" dashboard \
+  python -m biologic_queueserver.dashboard --report-only
 ```
 
-Raw curves remain in Tiled. Each acquired run also records `optimizer_experiment`
-and the runner's suggestion/correlation metadata. Partial snapshots remain useful
-after a failure but are not labeled completed. There is no resume command yet.
-The JSON is from modern `ax.Client`, not the legacy `AxClient` API:
+You can also download a report for the selected experiment from the web interface.
+See [DASHBOARD.md](DASHBOARD.md) for more options and compatibility with older files.
+
+Raw curves remain in Tiled. Each acquired run records `optimizer_experiment`
+and suggestion/correlation metadata. Partial snapshots remain useful after failure;
+there is no resume command yet. Native Ax JSON stores observations and experiment
+configuration, not the live external GP or document listener. Load it using the
+modern `ax.Client` API:
 
 ```python
 from ax import Client
@@ -123,7 +123,3 @@ from ax import Client
 client = Client.load_from_json_file("/app/out/<id>.completed.json")
 print(client.summarize())
 ```
-
-Native Ax JSON stores observations and experiment configuration, not the live
-external GP or document listener. The companion manifest documents the policy
-and grid so the learning data can be reconstructed.

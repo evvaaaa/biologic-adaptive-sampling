@@ -14,7 +14,6 @@ from bluesky_queueserver_api.zmq import REManagerAPI
 from tiled.client import from_uri
 
 from .model import describe_curve
-from .plotter import write_report
 from .policy import ActiveLearningOptimizer
 
 LOG = logging.getLogger(__name__)
@@ -112,46 +111,52 @@ def run(args: argparse.Namespace) -> None:
 
     def evaluate(uid: str, suggestions: list[dict]) -> list[dict]:
         suggestion = suggestions[0]
+        optimizer.state.stage("waiting_for_data", run_uid=uid)
         outcomes = read_outcomes(client, uid, suggestion, args.timeout)
+        optimizer.state.stage("processing", run_uid=uid)
         run_uids.append(uid)
         LOG.info("Read simulated run %s", uid)
         return [{"_id": suggestion["_id"], **outcomes}]
 
-    # The RELEASED 1.0.1 API consumes the existing document proxy with this prefix.
-    dispatcher = StoppableDispatcher(
-        os.environ.get("BLUESKY_ZMQ_SUBSCRIBE", "document-proxy:60606"),
-        prefix=b"biologic",
-    )
-    transport = QueueserverClient(manager, dispatcher)
-    problem = QueueserverOptimizationProblem(
-        optimizer=optimizer,
-        actuators=[],
-        sensors=[],
-        evaluation_function=evaluate,
-        acquisition_plan="biologic_cv_suggestions",
-        acquisition_plan_kwargs={
-            "detector": "simulation_biologic.queue",
-            "experiment_id": optimizer.experiment_id,
-        },
-    )
-    runner = QueueserverOptimizationRunner(problem, transport)
     original_autostart = status.get("queue_autostart_enabled", False)
+    transport = None
+    optimizer.state.start_heartbeat()
+    error = None
+    interrupted = False
     try:
-        # Allow the SUB socket to finish its handshake before a fast simulation.
-        time.sleep(1)
-        # The released runner expects an already-running or autostarting queue.
-        # Enable only after the empty/idle preflight, and restore in finally.
+        # The released API consumes the existing document proxy with this prefix.
+        dispatcher = StoppableDispatcher(
+            os.environ.get("BLUESKY_ZMQ_SUBSCRIBE", "document-proxy:60606"),
+            prefix=b"biologic",
+        )
+
+        def progress(name, document):
+            if name == "start" and document.get("optimizer_experiment") == optimizer.experiment_id:
+                optimizer.state.stage("acquiring", run_uid=document["uid"])
+
+        dispatcher.subscribe(progress)
+        transport = QueueserverClient(manager, dispatcher)
+        problem = QueueserverOptimizationProblem(
+            optimizer=optimizer,
+            actuators=[],
+            sensors=[],
+            evaluation_function=evaluate,
+            acquisition_plan="biologic_cv_suggestions",
+            acquisition_plan_kwargs={
+                "detector": "simulation_biologic.queue",
+                "experiment_id": optimizer.experiment_id,
+            },
+        )
+        runner = QueueserverOptimizationRunner(problem, transport)
+        time.sleep(1)  # Allow the SUB socket handshake before a fast simulation.
         if not original_autostart:
             checked_reply(manager.queue_autostart(enable=True))
         for _ in range(args.initial_scans + args.adaptive_scans):
-            # One runner iteration at a time bounds waits and persists provenance
-            # after every scan. The same optimizer retains all experiment knowledge.
             future = runner.run(iterations=1, num_points=1)
             try:
                 future.result(timeout=args.timeout)
             except FutureTimeoutError as exc:
                 if future.done():
-                    # Preserve a specific timeout raised by the Tiled evaluator.
                     raise
                 runner.stop()
                 raise TimeoutError(
@@ -160,14 +165,36 @@ def run(args: argparse.Namespace) -> None:
                 ) from exc
             optimizer.export(run_uids, completed=False)
         completed = True
+    except BaseException as exc:
+        error = str(exc) or type(exc).__name__
+        interrupted = isinstance(exc, (KeyboardInterrupt, SystemExit))
+        raise
     finally:
-        # Stop listening without leaving a background controller behind. The
-        # released listener may still be evaluating if an acquisition timed out.
-        transport.stop_listener()
-        if not original_autostart:
-            checked_reply(manager.queue_autostart(enable=False))
-        path = optimizer.export(run_uids, completed=completed)
-        LOG.info("Saved %s Ax state: %s", "completed" if completed else "partial", path)
-        LOG.info("Host output: out/%s", path.name)
-        if completed:
-            LOG.info("HTML report: %s", write_report(path))
+        # Ensure checkpoint publication even if listener/autostart cleanup fails.
+        try:
+            try:
+                if transport is not None:
+                    transport.stop_listener()
+            finally:
+                if not original_autostart:
+                    checked_reply(manager.queue_autostart(enable=False))
+        except BaseException as exc:
+            error = error or str(exc) or type(exc).__name__
+            completed = False
+            raise
+        finally:
+            try:
+                path = optimizer.export(run_uids, completed=completed)
+                LOG.info("Saved %s Ax state: %s", "completed" if completed else "partial", path)
+                LOG.info("Host output: out/%s", path.name)
+            except BaseException as exc:
+                error = error or str(exc) or type(exc).__name__
+                completed = False
+                raise
+            finally:
+                if not completed:
+                    optimizer.state.publish(
+                        status="interrupted" if interrupted else "failed",
+                        error=error or "Optimizer stopped before completing the experiment.",
+                    )
+                optimizer.state.close()
