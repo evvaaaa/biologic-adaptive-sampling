@@ -3,6 +3,7 @@
 import copy
 import json
 import logging
+import os
 import threading
 import time
 from pathlib import Path
@@ -12,14 +13,26 @@ LOG = logging.getLogger(__name__)
 
 def save_json(path: Path, value: dict) -> None:
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
+    payload = json.dumps(value, indent=2, allow_nan=False) + "\n"
+    with temporary.open("w") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
     temporary.replace(path)
 
 
 class ExperimentState:
     """One writer lock covers lifecycle updates and the independent heartbeat."""
 
-    def __init__(self, output: Path, experiment_id: str, config: dict):
+    def __init__(
+        self,
+        output: Path,
+        experiment_id: str,
+        config: dict,
+        *,
+        policy: dict,
+        provenance: dict,
+    ):
         output.mkdir(parents=True, exist_ok=True)
         self.path = output / f"{experiment_id}.runs.json"
         self.heartbeat_path = output / f"{experiment_id}.heartbeat.json"
@@ -28,7 +41,7 @@ class ExperimentState:
         self.thread = None
         now = time.time()
         self.data = {
-            "schema_version": 1,
+            "schema_version": 2,
             "experiment_id": experiment_id,
             "name": f"simulation-active-learning-{experiment_id}",
             "revision": 0,
@@ -36,7 +49,9 @@ class ExperimentState:
             "updated_at": now,
             "status": "starting",
             "completed": False,
-            "config": config,
+            "config": copy.deepcopy(config),
+            "policy": copy.deepcopy(policy),
+            "provenance": copy.deepcopy(provenance),
             "units": {"potential": "V", "current": "µA", "scan_seconds": "s"},
             "records": [],
             "current_trial": None,
@@ -44,15 +59,21 @@ class ExperimentState:
         }
         self.publish()
 
+    def terminal_path(self, status: str) -> Path:
+        return self.path.with_name(f"{self.data['experiment_id']}.{status}.json")
+
     def publish(self, **changes) -> None:
         with self.lock:
             if self.data["status"] in {"completed", "failed", "interrupted"}:
                 return  # A late acquisition callback cannot overwrite terminal state.
-            self.data.update(copy.deepcopy(changes))
-            self.data["revision"] += 1
-            self.data["updated_at"] = time.time()
-            self.data["completed"] = self.data["status"] == "completed"
-            save_json(self.path, self.data)
+            data = {**self.data, **copy.deepcopy(changes)}
+            data["revision"] += 1
+            data["updated_at"] = time.time()
+            data["completed"] = data["status"] == "completed"
+            save_json(self.path, data)
+            if data["status"] in {"completed", "failed", "interrupted"}:
+                save_json(self.terminal_path(data["status"]), data)
+            self.data = data
 
     def stage(self, status: str, **trial_changes) -> None:
         with self.lock:

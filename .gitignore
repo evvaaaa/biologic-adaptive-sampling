@@ -8,4 +8,4 @@ __pycache__/
 build/
 dist/
 tiled-data/
-ax_model_out/
+experiment_models/

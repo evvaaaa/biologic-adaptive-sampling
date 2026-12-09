@@ -1,15 +1,15 @@
 # Adaptive potentiostat scanning
 
 The [`biologic_queueserver.optimizer`](src/biologic_queueserver/optimizer) package
-is a simulation-only playground using bluesky-adaptive, Ax experiment tracking,
-and a BoTorch Gaussian process.
+is a simulation-only playground using bluesky-adaptive's generic optimizer
+interface, a BoTorch Gaussian process, and explicit JSON experiment history.
 
 ## Run from the container
 
 From this directory:
 
 ```bash
-mkdir -p ax_model_out
+mkdir -p experiment_models
 docker compose up -d --build
 docker compose exec queueserver qserver environment open
 # Wait for an open, idle worker. The queue must be empty.
@@ -19,8 +19,8 @@ docker compose exec --user "$(id -u):$(id -g)" -e HOME=/tmp queueserver \
 ```
 
 Keep an already-open environment open; do not issue another open request.
-The explicit execution user makes files in the bind-mounted `./ax_model_out:/app/ax_model_out`
-host-owned without changing the QueueServer worker's user. Create `ax_model_out/` before
+The explicit execution user makes files in the bind-mounted `./experiment_models:/app/experiment_models`
+host-owned without changing the QueueServer worker's user. Create `experiment_models/` before
 Compose starts, rather than allowing Docker to create a root-owned directory.
 
 Rebuild the container image after changing dependencies, optimizer code, report
@@ -47,32 +47,25 @@ or `simulation_biologic.queue`; its caller chooses. This optimizer currently
 selects **`simulation_biologic.queue`** and validates simulated data. Its model
 and preprocessing assume no hysteresis and are not ready for real CV experiments.
 
-## Mathematical model and Ax configuration
+## Mathematical model and optimizer configuration
 
 The custom [ActiveLearningOptimizer](src/biologic_queueserver/optimizer/policy.py)
-uses Ax to record trials and measurements. A separate BoTorch GP chooses scans
-by expected uncertainty reduction per simulated acquisition second.
+implements bluesky-adaptive's generic `Optimizer` and `Checkpointable` protocols.
+A BoTorch GP chooses scans by expected uncertainty reduction per simulated
+acquisition second. Trial IDs are assigned locally and observations are saved
+directly in the experiment history.
 
-### Ax configuration
+### Experiment configuration
 
 | Setting | Configuration |
 | --- | --- |
 | Parameters | Initial potential $s$, lower vertex $l$, upper vertex $u$; continuous floats in $[-1,1]$ V |
 | Constraints | $l \le s \le u$ and $u-l \ge 0.1$ V |
 | Scan selection criterion | Maximize expected GP variance reduction per simulated acquisition second |
-| Ax bookkeeping objective | `mean_current` (voltage-averaged current); unused for scan selection |
-| Tracking metrics | `current_000` through `current_064`, plus `scan_seconds` |
+| Observations | Covered measurements from `current_000` through `current_064`, plus `scan_seconds` and descriptive `mean_current` |
 | Default budget | 8 initial space-filling scans, then 8 adaptive scans |
 | Candidate pool / seed | 128 feasible Sobol candidates per adaptive choice / seed 42 |
 | Execution | One scan at a time; no uncertainty-based stopping threshold |
-
-We do not try to maximize mean current. The `AxOptimizer` wrapper requires an
-objective configuration, so `mean_current` supplies a recorded scalar metric
-for that configuration. The custom `suggest()` bypasses Ax's default generation
-and selects scans using uncertainty reduction per second. It registers choices
-with `Client.attach_trial()` and records results with `Client.complete_trial()`.
-Ax's own best-trial query would rank mean current and should not be used to
-assess this learning policy.
 
 ### GP configuration and fitting
 
@@ -126,13 +119,48 @@ flowchart TD
     C --> D[Score candidates by joint variance reduction per second]
     D --> E[Select next scan]
     E --> B
-    E -. Register parameters .-> F[Ax trials and outcomes]
-    B -. Complete trial .-> F
+    E -. Save pending scan and policy state .-> F[Versioned JSON experiment history]
+    B -. Save measurements and run UID .-> F
 ```
 
-## Saved Ax state
+## Saved experiment history
 
-The Ax experiment state is written to `ax_model_out/<id>.partial.json` and
-updated after each new reading (completed scan). A successful experiment also
-writes `ax_model_out/<id>.completed.json`. These files contain the Ax configuration
-and recorded observations; the external GP is rebuilt from measurements.
+The live experiment document is `experiment_models/<id>.runs.json`, with
+`schema_version: 2`. The document is atomically replaced after each selection, acquisition
+stage update, and successful ingestion. Writes are flushed to disk before
+replacement. Terminal state is also copied to `<id>.completed.json`,
+`<id>.failed.json`, or `<id>.interrupted.json`. Each terminal document can be
+opened independently by the dashboard. Heartbeats use a separate file.
+
+Each experiment document contains:
+
+- Identity, lifecycle status, revision, timestamps, units, and any error details.
+- Scan budget, seed, voltage grid, bounds and constraints, fixed scan settings,
+  GP configuration, and selection criterion.
+- Completed scan records with local trial IDs, parameters, observed grid currents
+  in µA, scan duration, descriptive mean current, Tiled run UID, phase, and
+  selection diagnostics. Unmeasured regions are omitted, never filled with zeros.
+- The pending scan, acquisition stage, and run UID when available.
+- Policy state: the next trial ID, ordered remaining candidates, and the actual
+  normalized integration reference points.
+- Application version, optimizer source SHA-256, optional `APPLICATION_REVISION`
+  environment value, and relevant dependency versions.
+
+Raw buffered curves remain in Tiled and require retaining Tiled's storage. The
+JSON contains all observations used for GP fitting, allowing offline inspection
+and model reconstruction without Tiled. For example:
+
+```python
+import json
+from pathlib import Path
+from biologic_queueserver.optimizer.model import fit_response_model
+
+experiment = json.loads(Path("experiment_models/<id>.completed.json").read_text())
+model = fit_response_model(experiment["records"])
+```
+
+Use the recorded configuration and matching code/dependency versions when
+reconstructing a historical model. Fitted GP parameters are not serialized;
+refitting does not promise a bit-for-bit identical posterior. Automatic
+acquisition resumption is not implemented, and pending scans must not be replayed
+without checking acquisition history.

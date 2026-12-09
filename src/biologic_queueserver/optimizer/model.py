@@ -76,8 +76,7 @@ def describe_curve(
     measured = covered_indices(parameters)
     sampled = np.interp(GRID[measured], voltage, values)
     outcomes = {CURRENT_KEYS[i]: float(y) for i, y in zip(measured, sampled, strict=True)}
-    # Ax needs an optimization configuration. This stable summary is bookkeeping
-    # only: the custom suggest() below never maximizes it or historical novelty.
+    # Descriptive only; scan selection uses GP uncertainty reduction per second.
     outcomes["mean_current"] = float(np.trapezoid(values, voltage) / (upper - lower))
     outcomes["scan_seconds"] = scan_seconds(parameters)
     return outcomes

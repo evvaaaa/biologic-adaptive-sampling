@@ -1,29 +1,43 @@
-"""Sequential scan selection, Ax bookkeeping, and experiment checkpoints."""
+"""BoTorch scan selection through the generic bluesky-adaptive optimizer protocol."""
 
-import json
+import hashlib
 import logging
+import math
+import os
 import uuid
+from importlib.metadata import version
+from numbers import Real
 from pathlib import Path
 
 import numpy as np
 import torch
-from ax import Client, RangeParameterConfig
-from bluesky_adaptive.ax.optimizer import AxOptimizer
+from bluesky_adaptive.protocols import Optimizer
 from scipy.stats import qmc
 
-from .model import candidate_scans, fit_response_model, information_rate, variance_reduction
-from .settings import CURRENT_KEYS, GRID, MIN_WIDTH, PARAMETERS, SCAN_RATE
+from .model import (
+    candidate_scans,
+    covered_indices,
+    fit_response_model,
+    information_rate,
+    scan_seconds,
+    training_data,
+    variance_reduction,
+)
+from .settings import CURRENT_KEYS, GRID, MIN_WIDTH, NOISE, PARAMETERS, SCAN_RATE
 from .state import ExperimentState
 
 LOG = logging.getLogger(__name__)
 
 
-class ActiveLearningOptimizer(AxOptimizer):
-    """Use Ax experiment bookkeeping with a deliberately explicit GP policy."""
+class ActiveLearningOptimizer(Optimizer):
+    """Learn the current surface without assigning a scalar objective to scans."""
 
     def __init__(
         self, initial: int, adaptive: int, seed: int, pool_size: int, output: Path
     ) -> None:
+        if initial < 2 or adaptive < 1 or pool_size < 1:
+            raise ValueError("Require >=2 initial scans, >=1 adaptive scan, and >=1 candidate.")
+        self.next_trial_id = 0
         self.experiment_id = uuid.uuid4().hex
         self.output = output
         self.initial = initial
@@ -38,6 +52,20 @@ class ActiveLearningOptimizer(AxOptimizer):
             dtype=torch.double,
         )
         self.config = {
+            "parameter_bounds": {name: [-1.0, 1.0] for name in PARAMETERS},
+            "minimum_window_width": MIN_WIDTH,
+            "parameter_constraints": [
+                "lower <= initial <= upper",
+                "upper - lower >= minimum_window_width",
+            ],
+            "gp": {
+                "class": "botorch.models.SingleTaskGP",
+                "input_normalization": "(potential + 1) / 2",
+                "output_transform": "Standardize",
+                "observation_variance": NOISE,
+                "fit": "exact marginal log likelihood with default priors",
+                "model_defaults": "BoTorch defaults at the recorded dependency version",
+            },
             "initial_scans": initial,
             "adaptive_scans": adaptive,
             "seed": seed,
@@ -49,31 +77,54 @@ class ActiveLearningOptimizer(AxOptimizer):
             "criterion": "integrated_latent_variance_reduction_per_simulated_second",
             "model": "GP current(initial_potential, measurement_potential); units: microampere",
         }
-        # Register standard Ax classes only. Native JSON therefore reloads with
-        # ax.Client.load_from_json_file(), without a custom acquisition registry.
-        super().__init__(
-            parameters=[
-                RangeParameterConfig(name=name, bounds=(-1.0, 1.0), parameter_type="float")
-                for name in PARAMETERS
-            ],
-            parameter_constraints=[
-                "lower_vertex_potential - initial_potential <= 0",
-                "initial_potential - upper_vertex_potential <= 0",
-                f"lower_vertex_potential - upper_vertex_potential <= {-MIN_WIDTH}",
-            ],
-            objective="mean_current",
-            name=f"simulation-active-learning-{self.experiment_id}",
-            description=json.dumps(self.config),
-            client_kwargs={"random_seed": seed},
-            checkpoint_path=str(output / f"{self.experiment_id}.partial.json"),
+        source = hashlib.sha256()
+        for path in sorted(Path(__file__).parent.glob("*.py")):
+            source.update(path.name.encode())
+            source.update(path.read_bytes())
+        provenance = {
+            "application_version": version("biologic-queueserver"),
+            "application_revision": os.getenv("APPLICATION_REVISION"),
+            "optimizer_source_sha256": source.hexdigest(),
+            "dependencies": {
+                name: version(name)
+                for name in ("bluesky-adaptive", "botorch", "gpytorch", "torch", "numpy", "scipy")
+            },
+        }
+        self.state = ExperimentState(
+            output,
+            self.experiment_id,
+            self.config,
+            policy=self.policy_state(),
+            provenance=provenance,
         )
-        self.ax_client.configure_tracking_metrics(metric_names=[*CURRENT_KEYS, "scan_seconds"])
-        self.checkpoint()
-        self.state = ExperimentState(output, self.experiment_id, self.config)
+        self.checkpoint_path = self.state.path
+
+    def policy_state(self) -> dict:
+        """JSON state sufficient to inspect or reconstruct the selection inputs."""
+        return {
+            "next_trial_id": self.next_trial_id,
+            "remaining_candidates": self.candidates,
+            "reference_points": self.reference.tolist(),
+        }
+
+    def get_best_points(self) -> list:
+        """Satisfy the generic optimizer protocol without ranking measured scans."""
+        # This policy learns a surface; it has no scalar outcome objective or
+        # best observed scan. mean_current is descriptive only. Assess learning
+        # through observations and recorded selection diagnostics.
+        return []
 
     def suggest(self, num_points: int | None = None) -> list[dict]:
+        with self.state.lock:
+            return self._suggest(num_points)
+
+    def _suggest(self, num_points: int | None) -> list[dict]:
         if num_points not in (None, 1) or self.pending:
             raise ValueError("This sequential playground supports one in-flight scan.")
+        if self.state.data["status"] in {"completed", "failed", "interrupted"}:
+            raise ValueError("Experiment has already terminated.")
+        if self.next_trial_id >= self.config["initial_scans"] + self.config["adaptive_scans"]:
+            raise ValueError("Experiment scan budget is exhausted.")
         self.state.publish(status="selecting", current_trial=None)
         if len(self.records) < self.initial:
             # First explore the feasible space without trusting an undertrained GP.
@@ -96,13 +147,13 @@ class ActiveLearningOptimizer(AxOptimizer):
                 "expected_variance_reduction": reductions[best],
                 "expected_reduction_per_second": rates[best],
             }
-        # Attach the policy's choice as an Ax trial. No scalar-objective generation
-        # strategy is involved; Ax's nominal "best mean current" is not our goal.
-        trial = self.ax_client.attach_trial(parameters=parameters)
+        trial = self.next_trial_id
+        self.next_trial_id += 1
         self.pending[trial] = parameters
         self.selection[trial] = diagnostics
         self.state.publish(
             status="submitting",
+            policy=self.policy_state(),
             current_trial={
                 "trial": trial,
                 "parameters": parameters,
@@ -114,46 +165,74 @@ class ActiveLearningOptimizer(AxOptimizer):
         return [{"_id": trial, **parameters}]
 
     def ingest(self, points: list[dict]) -> None:
-        if len(points) != 1 or points[0]["_id"] not in self.pending:
+        with self.state.lock:
+            self._ingest(points)
+
+    def _ingest(self, points: list[dict]) -> None:
+        if self.state.data["status"] in {"completed", "failed", "interrupted"}:
+            raise ValueError("Cannot ingest into a terminated experiment.")
+        if (
+            len(points) != 1
+            or type(points[0].get("_id")) is not int
+            or points[0]["_id"] not in self.pending
+        ):
             raise ValueError("Expected outcomes for the single pending trial.")
         point = points[0]
         trial = point["_id"]
-        super().ingest(points)
-        self.records.append(
-            {
-                "trial": trial,
-                "run_uid": (self.state.data["current_trial"] or {}).get("run_uid"),
-                "parameters": self.pending.pop(trial),
-                "outcomes": {key: value for key, value in point.items() if key != "_id"},
-                **self.selection.pop(trial),
-            }
+        parameters = self.pending[trial]
+        outcomes = {key: value for key, value in point.items() if key != "_id"}
+        required = {CURRENT_KEYS[i] for i in covered_indices(parameters)} | {"scan_seconds"}
+        if not required <= outcomes.keys() or outcomes.keys() - (required | {"mean_current"}):
+            raise ValueError("Expected exactly the covered grid currents and scan descriptors.")
+        if any(
+            isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value)
+            for value in outcomes.values()
+        ):
+            raise ValueError("Measured outcomes must be finite numbers.")
+        if not math.isclose(outcomes["scan_seconds"], scan_seconds(parameters)):
+            raise ValueError("Scan duration does not match the suggested parameters.")
+        record = {
+            "trial": trial,
+            "status": "COMPLETED",
+            "run_uid": (self.state.data["current_trial"] or {}).get("run_uid"),
+            "parameters": dict(parameters),
+            "outcomes": {key: float(value) for key, value in outcomes.items()},
+            **self.selection[trial],
+        }
+        # Reject conflicting observations before accepting a trial into history.
+        training_data([*self.records, record])
+        records = [*self.records, record]
+        self.state.publish(
+            status="ready", current_trial=None, records=records, policy=self.policy_state()
         )
-        self.state.publish(status="ready", current_trial=None, records=self.records)
-        # Save after EVERY successful ingestion, not just at program exit.
-        self.checkpoint()
-        LOG.info("Completed scan %s; checkpoint %s", len(self.records), self.checkpoint_path)
+        self.records = records
+        self.pending.pop(trial)
+        self.selection.pop(trial)
+        LOG.info("Completed scan %s; snapshot %s", len(self.records), self.checkpoint_path)
 
     def checkpoint(self) -> None:
-        destination = Path(self.checkpoint_path)
-        temporary = destination.with_suffix(".tmp")
-        self.ax_client.save_to_json_file(str(temporary))
-        temporary.replace(destination)
+        with self.state.lock:
+            self.state.publish(records=self.records, policy=self.policy_state())
 
     def export(self, run_uids: list[str], completed: bool) -> Path:
-        # The companion manifest links trial IDs to Tiled runs and documents the
-        # external policy. Native Ax JSON does not serialize live GP/listener state.
-        expected = self.config["initial_scans"] + self.config["adaptive_scans"]
-        if completed and (len(self.records) != expected or len(run_uids) != expected):
-            raise ValueError("Cannot export completed state without every requested scan.")
-        stem = self.output / self.experiment_id
-        self.checkpoint()
-        if completed:
-            destination = stem.with_suffix(".completed.json")
-            temporary = destination.with_suffix(".tmp")
-            self.ax_client.save_to_json_file(str(temporary))
-            # Verify the native export is reloadable before calling it completed.
-            Client.load_from_json_file(str(temporary))
-            temporary.replace(destination)
-            self.state.publish(status="completed", current_trial=None, records=self.records)
-            return destination
-        return Path(self.checkpoint_path)
+        with self.state.lock:
+            expected = self.config["initial_scans"] + self.config["adaptive_scans"]
+            if completed and (
+                len(self.records) != expected
+                or self.pending
+                or run_uids != [record["run_uid"] for record in self.records]
+                or any(uid is None for uid in run_uids)
+            ):
+                raise ValueError(
+                    "Cannot export completed state without every requested scan and run UID."
+                )
+            if completed:
+                self.state.publish(
+                    status="completed",
+                    current_trial=None,
+                    records=self.records,
+                    policy=self.policy_state(),
+                )
+                return self.state.terminal_path("completed")
+            self.checkpoint()
+            return self.state.path

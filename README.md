@@ -12,7 +12,7 @@ From this directory (keep an existing `.env` and add any missing settings):
 cp .env.example .env
 python3 -c 'import secrets; print("TILED_API_KEY=" + secrets.token_hex(32))' >> .env
 printf 'LOCAL_UID=%s\nLOCAL_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
-mkdir -p tiled-data ax_model_out
+mkdir -p tiled-data experiment_models
 docker compose up -d --build
 docker compose exec queueserver qserver environment open
 docker compose exec queueserver qserver status

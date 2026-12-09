@@ -163,7 +163,6 @@ def run(args: argparse.Namespace) -> None:
                     "Adaptive acquisition timed out; inspect QueueServer history. "
                     "Any queued/running plan is deliberately left untouched."
                 ) from exc
-            optimizer.export(run_uids, completed=False)
         completed = True
     except BaseException as exc:
         error = str(exc) or type(exc).__name__
@@ -185,8 +184,10 @@ def run(args: argparse.Namespace) -> None:
         finally:
             try:
                 path = optimizer.export(run_uids, completed=completed)
-                LOG.info("Saved %s Ax state: %s", "completed" if completed else "partial", path)
-                LOG.info("Host output: ax_model_out/%s", path.name)
+                LOG.info(
+                    "Saved %s experiment state: %s", "completed" if completed else "partial", path
+                )
+                LOG.info("Host output: experiment_models/%s", path.name)
             except BaseException as exc:
                 error = error or str(exc) or type(exc).__name__
                 completed = False

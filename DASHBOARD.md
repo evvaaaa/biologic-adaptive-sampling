@@ -2,6 +2,12 @@
 
 The dashboard brings live experiment monitoring, CV comparisons, learning analytics, and scan history into one place. Open <http://localhost:8080> while the dashboard is running to follow an experiment or explore previous measurements.
 
+Experiment history comes from versioned JSON snapshots and remains available
+without Tiled. Both live snapshots and standalone completed, failed, or
+interrupted snapshots are supported.
+See [Saved experiment history](POTENTIOSTAT_ADAPTIVE_SCANNING.md#saved-experiment-history)
+for the persisted fields and reconstruction limits.
+
 ## Follow an experiment
 
 The **Experiments** view shows the selected experiment's progress, including completed and requested scans, the current stage, recent activity, failures, scan phases, and cumulative simulated acquisition time.

@@ -9,7 +9,7 @@ description = "Bluesky QueueServer plans for the BioLogic SECoP technique queue"
 requires-python = ">=3.12"
 dependencies = [
     "bluesky>=1.14",
-    "bluesky-adaptive[ax,queueserver]>=1.0.1",
+    "bluesky-adaptive[queueserver]>=1.0.1",
     "bluesky-queueserver>=0.0.24",
     "bluesky-tiled-plugins[ragged]>=2.0.16",
     "matplotlib>=3.9",

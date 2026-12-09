@@ -1,4 +1,4 @@
-"""Validated snapshot discovery and cached compatibility with older Ax exports."""
+"""Validated discovery and caching of versioned experiment snapshots."""
 
 import json
 import math
@@ -42,7 +42,7 @@ def read_json(path: Path) -> dict:
 
 
 def validate(data: dict, experiment_id: str) -> dict:
-    if data.get("schema_version") != 1:
+    if data.get("schema_version") not in (1, 2):
         raise ValueError(f"Unsupported snapshot schema: {data.get('schema_version')}")
     if data.get("experiment_id") != experiment_id:
         raise ValueError("Snapshot experiment ID does not match its filename.")
@@ -114,6 +114,41 @@ def validate(data: dict, experiment_id: str) -> dict:
         config[key] for key in ("initial_scans", "adaptive_scans")
     ):
         raise ValueError("Completed snapshot does not contain its requested scan budget.")
+    if data["schema_version"] == 2:
+        policy = data.get("policy")
+        if not isinstance(policy, dict) or type(policy.get("next_trial_id")) is not int:
+            raise ValueError("Expected versioned optimizer policy state.")
+        if policy["next_trial_id"] < 0 or any(trial >= policy["next_trial_id"] for trial in seen):
+            raise ValueError("Next trial ID must follow recorded trial IDs.")
+        candidates = policy.get("remaining_candidates")
+        if not isinstance(candidates, list) or any(
+            not isinstance(candidate, dict)
+            or any(
+                type(candidate.get(key)) not in (int, float) or not math.isfinite(candidate[key])
+                for key in PARAMETERS
+            )
+            for candidate in candidates
+        ):
+            raise ValueError("Expected finite remaining candidate parameters.")
+        reference = policy.get("reference_points")
+        if (
+            not isinstance(reference, list)
+            or not reference
+            or any(
+                not isinstance(point, list)
+                or len(point) != 2
+                or any(
+                    type(value) not in (int, float)
+                    or not math.isfinite(value)
+                    or not 0 <= value <= 1
+                    for value in point
+                )
+                for point in reference
+            )
+        ):
+            raise ValueError("Expected normalized two-dimensional integration reference points.")
+        if not isinstance(data.get("provenance"), dict):
+            raise ValueError("Expected experiment provenance.")
     return data
 
 
@@ -127,7 +162,7 @@ class Experiments:
         identifier(experiment_id)
         return [
             self.directory / f"{experiment_id}.{suffix}.json"
-            for suffix in ("runs", "completed", "partial")
+            for suffix in ("runs", "completed", "failed", "interrupted")
         ]
 
     def load(self, experiment_id: str) -> dict:
@@ -144,97 +179,12 @@ class Experiments:
             cached = self.cache.get(experiment_id)
             if cached and cached[0] == signature:
                 return cached[1]
-            manifest = read_json(paths[0]) if paths[0].exists() else None
-            if manifest is not None and "schema_version" in manifest:
-                data = validate(manifest, experiment_id)
-            else:
-                data = validate(self._legacy(experiment_id, paths, manifest), experiment_id)
+            snapshot = next(path for path in paths if path.exists())
+            data = validate(read_json(snapshot), experiment_id)
             if len(self.cache) >= 128:
                 self.cache.pop(next(iter(self.cache)))
             self.cache[experiment_id] = signature, data
             return data
-
-    def _legacy(self, experiment_id: str, paths: list[Path], manifest: dict | None) -> dict:
-        native = next((p for p in paths[1:] if p.exists()), None)
-        if native is None and manifest is None:
-            raise KeyError(experiment_id)
-        config = manifest.get("config") if manifest else None
-        records = []
-        name = f"simulation-active-learning-{experiment_id}"
-        if native is not None:
-            # Ax is intentionally loaded only for old exports, never for live polling.
-            from ax import Client
-
-            saved = read_json(native)["experiment"]
-            config = json.loads(saved["description"])
-            name = saved["name"]
-            summary = Client.load_from_json_file(str(native)).summarize()
-            diagnostics = {r["trial"]: r for r in manifest["records"]} if manifest else {}
-            uids = (
-                dict(
-                    zip(
-                        [r["trial"] for r in manifest["records"]],
-                        manifest.get("run_uids", []),
-                        strict=False,
-                    )
-                )
-                if manifest
-                else {}
-            )
-            rows = (
-                summary.sort_values("trial_index").to_dict("records") if not summary.empty else []
-            )
-            for row in rows:
-                trial = int(row["trial_index"])
-                records.append(
-                    {
-                        "trial": trial,
-                        "status": row["trial_status"],
-                        "parameters": {key: float(row[key]) for key in PARAMETERS},
-                        "outcomes": {
-                            key: float(value)
-                            for key, value in row.items()
-                            if (
-                                key.startswith("current_")
-                                or key in {"mean_current", "scan_seconds"}
-                            )
-                            and value is not None
-                            and math.isfinite(float(value))
-                        },
-                        "phase": diagnostics.get(trial, {}).get("phase", "not recorded"),
-                        "expected_reduction_per_second": diagnostics.get(trial, {}).get(
-                            "expected_reduction_per_second"
-                        ),
-                        "run_uid": uids.get(trial),
-                    }
-                )
-        else:
-            uids = manifest.get("run_uids", [])
-            records = [
-                {**r, "run_uid": uids[i] if i < len(uids) else None}
-                for i, r in enumerate(manifest["records"])
-            ]
-        updated = max(p.stat().st_mtime for p in paths if p.exists())
-        completed = bool(
-            (native and native.name.endswith(".completed.json"))
-            or (manifest and manifest.get("completed"))
-        )
-        return {
-            "schema_version": 1,
-            "experiment_id": experiment_id,
-            "name": name,
-            "revision": max(p.stat().st_mtime_ns for p in paths if p.exists()),
-            "created_at": min(p.stat().st_mtime for p in paths if p.exists()),
-            "updated_at": updated,
-            "status": "completed" if completed else "unknown",
-            "completed": completed,
-            "config": config,
-            "records": records,
-            "current_trial": None,
-            "error": None,
-            "legacy": True,
-            "note": "Imported legacy state; missing diagnostics are shown as unavailable.",
-        }
 
     def state(self, experiment: dict) -> dict:
         keys = (
@@ -276,7 +226,7 @@ class Experiments:
             raise ValueError("offset must be nonnegative.")
         ids = {
             p.name.removesuffix(f".{suffix}.json")
-            for suffix in ("runs", "partial", "completed")
+            for suffix in ("runs", "completed", "failed", "interrupted")
             for p in self.directory.glob(f"*.{suffix}.json")
         }
         items, errors = [], []

@@ -1,4 +1,4 @@
-"""Run simulation-only adaptive scans with native Ax checkpoints and monitoring snapshots."""
+"""Run simulation-only adaptive scans with BoTorch and versioned experiment snapshots."""
 
 import argparse
 import logging
@@ -15,7 +15,7 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--candidates", type=int, default=128)
     parser.add_argument("--timeout", type=float, default=180, help="Seconds per acquisition.")
-    parser.add_argument("--out", type=Path, default=Path("/app/ax_model_out"))
+    parser.add_argument("--out", type=Path, default=Path("/app/experiment_models"))
     args = parser.parse_args()
     if args.initial_scans < 2 or args.adaptive_scans < 1 or args.candidates < 1:
         parser.error("Require >=2 initial scans, >=1 adaptive scan, and >=1 candidate.")
