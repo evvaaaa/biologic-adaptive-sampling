@@ -19,8 +19,8 @@ def build_figures(experiment: dict) -> dict:
         cols=3,
         subplot_titles=(
             "Voltage windows and starts",
-            "Simulated acquisition time",
-            "Expected variance reduction<br>per simulated second",
+            "Acquisition time",
+            "Expected variance reduction<br>per acquisition second",
         ),
         horizontal_spacing=0.1,
     )

@@ -23,7 +23,7 @@
 <div class="metrics">
 <div class="panel"><span class="muted">Progress</span><strong id="progress">—</strong><progress id="progress-bar" max="1" value="0"></progress></div>
 <div class="panel"><span class="muted">Activity</span><strong id="activity">—</strong><span id="freshness" class="muted"></span></div>
-<div class="panel"><span class="muted">Acquisition time</span><strong id="duration">—</strong><span class="muted">simulated physical seconds</span></div>
+<div class="panel"><span class="muted">Acquisition time</span><strong id="duration">—</strong><span class="muted">seconds</span></div>
 <div class="panel"><span class="muted">Scan phases</span><strong id="phases">—</strong><span class="muted">space-filling / adaptive</span></div>
 </div>
 <p id="current" class="muted"></p><p id="failure" class="error"></p>
@@ -34,7 +34,7 @@
 <button id="load-raw">Load from Tiled</button></div><p id="raw-message" class="muted" role="status"></p>
 <div id="raw-curves" class="plot" hidden></div></section>
 <section class="panel"><h2>Scan selection and learning</h2>
-<p class="muted">Blue: space-filling. Orange: adaptive. Selection scores predict uncertainty reduction per simulated second.</p>
+<p class="muted">Blue: space-filling. Orange: adaptive. Selection scores predict uncertainty reduction per acquisition second.</p>
 <div id="overview" class="plot"></div></section>
 <section class="panel"><h2 id="peak-heading">Observed peaks</h2>
 <p class="muted">Nearby resolved maxima in measured grid curves. Red highlights the largest observed prominence; gray shows other scans with a nearby resolved peak.</p>

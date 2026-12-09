@@ -22,7 +22,7 @@ NOTES = (
     "not full-resolution trajectories. Missing measurements are not zero current. "
     "Peak panels compare nearby resolved local maxima and highlight the largest measured "
     "prominence; they do not count confirmed underlying chemical features. "
-    "The policy selects expected GP variance reduction per simulated second. "
+    "The policy selects expected GP variance reduction per acquisition second. "
     "Mean current is recorded for inspection and is not the selection criterion."
 )
 
@@ -60,7 +60,7 @@ def render_report(experiment: dict) -> str:
 table{{border-collapse:collapse;font-size:13px}}pre{{white-space:pre-wrap}}</style></head>
 <body><h1>Adaptive CV experiment</h1><p>{title}</p>
 <p>Status: {escape(experiment["status"])} | {len(result["rows"])} recorded trials |
-{duration:.2f} simulated acquisition seconds | {result["peak_count"]} observed peaks</p>
+{duration:.2f} acquisition seconds | {result["peak_count"]} observed peaks</p>
 <p>{error}</p><p>{NOTES}</p>{"".join(plots)}
 <h2>Trial settings and observations</h2><div class="table"><table><thead><tr>{head}</tr>
 </thead><tbody>{body}</tbody></table></div>

@@ -10,7 +10,7 @@ for the persisted fields and reconstruction limits.
 
 ## Follow an experiment
 
-The **Experiments** view shows the selected experiment's progress, including completed and requested scans, the current stage, recent activity, failures, scan phases, and cumulative simulated acquisition time.
+The **Experiments** view shows the selected experiment's progress, including completed and requested scans, the current stage, recent activity, failures, scan phases, and cumulative acquisition time.
 
 Enable **Follow latest** to follow the newest experiment automatically. Selecting a historical experiment turns this off so you can keep reviewing it as new experiments arrive.
 
@@ -28,10 +28,36 @@ For a closer look at an individual scan, choose a **Full-resolution scan** and s
 
 - Voltage windows and initial potentials show which regions each scan explores.
 - Blue marks initial space-filling scans; orange marks adaptive scans.
-- Per-scan simulated acquisition durations show the time cost of each measurement.
-- Expected uncertainty reduction per simulated second shows the predicted benefit of an adaptive choice relative to its acquisition time. Initial scans do not have an adaptive selection score.
+- Per-scan acquisition durations show the time cost of each measurement.
+- Expected uncertainty reduction per acquisition second shows the predicted benefit of an adaptive choice relative to its acquisition time. Initial scans do not have an adaptive selection score.
 
 The selection score describes a prediction, not measured novelty or a confirmed discovery. Mean current is available as a measurement summary and is not the scan selection criterion.
+
+## Planned experiment controls
+
+The experiment start/stop card is not implemented yet. Its submission form must
+include a BioLogic device selector for `biologic.queue` and
+`simulation_biologic.queue`, alongside the initial scan count, adaptive scan
+count, candidate pool size, random seed, and acquisition timeout.
+
+The dashboard treats the selected device as a backend-provided identifier and
+label. It passes the identifier with the submission and displays the saved
+configuration and measured results without branching on device type. All labels,
+plots, and exported reports use device-neutral terms such as "seconds" and
+"acquisition time".
+
+The backend must validate the chosen device, use it for acquisition, read its
+matching data channels, and record the choice in the experiment configuration.
+The current optimizer still explicitly selects one device and enforces
+simulation-only input; implementing the selector requires updating that backend
+contract. The model's existing assumptions about deterministic measurements and
+absence of hysteresis remain a separate constraint; see
+[the model documentation](POTENTIOSTAT_ADAPTIVE_SCANNING.md#gp-configuration-and-fitting).
+
+The card should also expose worker-environment open/close controls and a graceful
+stop that finishes the current scan without submitting another. Only one
+experiment may run at a time, and the worker cannot be closed during an active
+experiment. Model execution runs separately from dashboard request handling.
 
 ## Explore observed peaks
 

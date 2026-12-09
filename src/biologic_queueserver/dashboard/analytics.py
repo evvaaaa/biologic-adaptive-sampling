@@ -22,7 +22,7 @@ def trial_rows(experiment: dict) -> list[dict]:
 
 
 def observed_peaks(records: list[dict], voltage: list[float]) -> list[dict]:
-    """Group local maxima in saved measured curves, without simulator knowledge."""
+    """Group local maxima in saved measured curves."""
     traces = []
     for row in records:
         current = np.array([row.get(f"current_{i:03d}") for i in range(len(voltage))], dtype=float)
