@@ -5,7 +5,6 @@ import asyncio
 import logging
 import os
 import time
-from concurrent.futures import TimeoutError as FutureTimeoutError
 
 from bluesky.callbacks.zmq import RemoteDispatcher
 from bluesky_adaptive.protocols import QueueserverOptimizationProblem
@@ -13,13 +12,22 @@ from bluesky_adaptive.queueserver import QueueserverClient, QueueserverOptimizat
 from bluesky_queueserver_api.zmq import REManagerAPI
 from tiled.client import from_uri
 
+from ..execution import ExperimentQueue, StopRequested, SubmissionGate, checked_reply, preflight
 from .model import describe_curve
 from .policy import ActiveLearningOptimizer
 
 LOG = logging.getLogger(__name__)
 
 
-def read_outcomes(client, uid: str, parameters: dict[str, float], timeout: float) -> dict:
+def read_outcomes(
+    client,
+    uid: str,
+    parameters: dict[str, float],
+    timeout: float,
+    *,
+    device: str,
+    experiment_id: str,
+) -> dict:
     # A stop document can reach the adaptive listener BEFORE the independent
     # Tiled writer has committed the run and its arrays. Poll only that exact UID.
     deadline = time.monotonic() + timeout
@@ -27,14 +35,17 @@ def read_outcomes(client, uid: str, parameters: dict[str, float], timeout: float
         try:
             run = client[uid]
             metadata = dict(run.metadata)
-            if metadata["start"].get("biologic_simulation") is not True:
-                raise ValueError("Refusing data not explicitly marked as simulation.")
+            prefix = device.replace(".", "-")
+            start = metadata["start"]
+            if start.get("optimizer_experiment") != experiment_id or start.get("detectors") != [
+                prefix
+            ]:
+                raise ValueError("Acquisition does not match the selected experiment and device.")
             stop = metadata.get("stop")
             if stop and stop.get("exit_status") != "success":
                 raise RuntimeError(f"Run {uid} failed: {stop}")
             if stop and "primary" in run:
                 primary = run["primary"]
-                prefix = "simulation_biologic-queue"
                 potential_key, current_key = (
                     f"{prefix}-potential-get_data",
                     f"{prefix}-current-get_data",
@@ -52,29 +63,6 @@ def read_outcomes(client, uid: str, parameters: dict[str, float], timeout: float
             LOG.debug("Waiting for Tiled to commit run %s", uid)
         time.sleep(0.2)
     raise TimeoutError(f"Tiled did not commit complete data for run {uid} within {timeout}s.")
-
-
-def checked_reply(reply: dict) -> dict:
-    if not reply.get("success", True):
-        raise RuntimeError(f"QueueServer request failed: {reply}")
-    return reply
-
-
-def preflight(manager: REManagerAPI) -> dict:
-    # Do not silently open environments or execute someone else's queued work.
-    status = checked_reply(manager.status())
-    if not status.get("worker_environment_exists"):
-        raise RuntimeError("Worker is closed. Run 'qserver environment open' first.")
-    if (
-        status.get("manager_state") != "idle"
-        or status.get("items_in_queue") != 0
-        or status.get("running_item_uid")
-    ):
-        raise RuntimeError("Optimizer requires an idle worker and an empty QueueServer queue.")
-    mode = status.get("plan_queue_mode", {})
-    if mode.get("loop") or mode.get("ignore_failures"):
-        raise RuntimeError("Disable queue loop and ignore_failures modes before optimization.")
-    return status
 
 
 class StoppableDispatcher(RemoteDispatcher):
@@ -98,24 +86,103 @@ class StoppableDispatcher(RemoteDispatcher):
         super().stop()
 
 
+class ControlledClient(QueueserverClient):
+    def __init__(self, manager, dispatcher, gate, stop_event):
+        super().__init__(manager, dispatcher)
+        self.gate = gate
+        self.stop_event = stop_event
+
+    def submit_plan(self, plan):
+        with self.gate.submission():
+            if self.stop_event.is_set():
+                raise StopRequested()
+            preflight(self._rm)
+            checked_reply(self._rm.item_add(plan))
+
+
+def wait_for_scan(future, runner, queue, gate, stop_event, timeout):
+    """Watch QueueServer even when a failed plan never emits run documents."""
+    deadline = time.monotonic() + timeout
+    while True:
+        if (gate.directory / "scan_cancelled").exists():
+            runner.stop()
+            raise StopRequested()
+        waiting, running = queue.view()
+        failed = next(
+            (
+                item
+                for item in waiting
+                if item.get("result", {}).get("exit_status")
+                in {"failed", "aborted", "stopped", "halted"}
+            ),
+            None,
+        )
+        if failed:
+            queue.cancel_waiting()
+            runner.stop()
+            result = failed["result"]
+            detail = result.get("traceback", "").strip().splitlines()
+            reason = detail[-1] if detail else result.get("msg", "Plan failed")
+            raise RuntimeError(f"Acquisition failed: {reason}. Its queued scan was removed.")
+        if (gate.requested() or stop_event.is_set()) and queue.cancel_waiting():
+            runner.stop()
+            raise StopRequested()
+        if future.done():
+            # RunStop/ingestion can finish just before QueueServer becomes idle.
+            if not waiting and not running:
+                status = checked_reply(queue.manager.status())
+                if status.get("manager_state") == "idle":
+                    future.result()  # Propagate evaluation/ingestion errors.
+                    return
+        if time.monotonic() >= deadline:
+            runner.stop()
+            raise TimeoutError(
+                "Adaptive acquisition timed out. Waiting scans were cancelled; "
+                "an acquisition already running is allowed to finish."
+            )
+        time.sleep(0.25)
+
+
 def run(args: argparse.Namespace) -> None:
     """Run the requested sequential experiment and export its results."""
-    manager = REManagerAPI(zmq_control_addr="tcp://127.0.0.1:60615")
+    manager = REManagerAPI(
+        zmq_control_addr=os.getenv("QSERVER_CONTROL_ADDRESS", "tcp://127.0.0.1:60615"),
+        zmq_info_addr=os.getenv("QSERVER_INFO_ADDRESS", "tcp://127.0.0.1:60625"),
+        timeout_recv=3000,
+    )
     status = preflight(manager)
     client = from_uri(os.environ.get("TILED_URI", "http://tiled:8000"))
     optimizer = ActiveLearningOptimizer(
-        args.initial_scans, args.adaptive_scans, args.seed, args.candidates, args.out
+        args.initial_scans,
+        args.adaptive_scans,
+        args.seed,
+        args.candidates,
+        args.out,
+        device=args.device,
+        experiment_id=args.experiment_id,
+        timeout=args.timeout,
     )
+    gate = SubmissionGate(args.control_dir or args.out / ".dispatcher" / "cli")
+    queue = ExperimentQueue(manager, optimizer.experiment_id)
+    if args.control_dir is None:
+        gate.marker.unlink(missing_ok=True)
     run_uids: list[str] = []
     completed = False
 
     def evaluate(uid: str, suggestions: list[dict]) -> list[dict]:
         suggestion = suggestions[0]
         optimizer.state.stage("waiting_for_data", run_uid=uid)
-        outcomes = read_outcomes(client, uid, suggestion, args.timeout)
+        outcomes = read_outcomes(
+            client,
+            uid,
+            suggestion,
+            args.timeout,
+            device=args.device,
+            experiment_id=optimizer.experiment_id,
+        )
         optimizer.state.stage("processing", run_uid=uid)
         run_uids.append(uid)
-        LOG.info("Read simulated run %s", uid)
+        LOG.info("Read run %s from %s", uid, args.device)
         return [{"_id": suggestion["_id"], **outcomes}]
 
     original_autostart = status.get("queue_autostart_enabled", False)
@@ -135,7 +202,7 @@ def run(args: argparse.Namespace) -> None:
                 optimizer.state.stage("acquiring", run_uid=document["uid"])
 
         dispatcher.subscribe(progress)
-        transport = QueueserverClient(manager, dispatcher)
+        transport = ControlledClient(manager, dispatcher, gate, args.stop_event)
         problem = QueueserverOptimizationProblem(
             optimizer=optimizer,
             actuators=[],
@@ -143,27 +210,27 @@ def run(args: argparse.Namespace) -> None:
             evaluation_function=evaluate,
             acquisition_plan="biologic_cv_suggestions",
             acquisition_plan_kwargs={
-                "detector": "simulation_biologic.queue",
+                "detector": args.device,
                 "experiment_id": optimizer.experiment_id,
+                "timeout": args.timeout,
             },
+            acquisition_run_filter=lambda start: (
+                start.get("optimizer_experiment") == optimizer.experiment_id
+            ),
         )
         runner = QueueserverOptimizationRunner(problem, transport)
         time.sleep(1)  # Allow the SUB socket handshake before a fast simulation.
         if not original_autostart:
             checked_reply(manager.queue_autostart(enable=True))
         for _ in range(args.initial_scans + args.adaptive_scans):
+            if gate.requested() or args.stop_event.is_set():
+                raise StopRequested()
             future = runner.run(iterations=1, num_points=1)
-            try:
-                future.result(timeout=args.timeout)
-            except FutureTimeoutError as exc:
-                if future.done():
-                    raise
-                runner.stop()
-                raise TimeoutError(
-                    "Adaptive acquisition timed out; inspect QueueServer history. "
-                    "Any queued/running plan is deliberately left untouched."
-                ) from exc
+            wait_for_scan(future, runner, queue, gate, args.stop_event, args.timeout)
         completed = True
+    except StopRequested:
+        interrupted = True
+        LOG.info("Stopped before submitting another scan")
     except BaseException as exc:
         error = str(exc) or type(exc).__name__
         interrupted = isinstance(exc, (KeyboardInterrupt, SystemExit))
@@ -175,8 +242,11 @@ def run(args: argparse.Namespace) -> None:
                 if transport is not None:
                     transport.stop_listener()
             finally:
-                if not original_autostart:
-                    checked_reply(manager.queue_autostart(enable=False))
+                try:
+                    queue.cancel_waiting()
+                finally:
+                    if not original_autostart:
+                        checked_reply(manager.queue_autostart(enable=False))
         except BaseException as exc:
             error = error or str(exc) or type(exc).__name__
             completed = False
@@ -196,6 +266,9 @@ def run(args: argparse.Namespace) -> None:
                 if not completed:
                     optimizer.state.publish(
                         status="interrupted" if interrupted else "failed",
-                        error=error or "Optimizer stopped before completing the experiment.",
+                        error=error
+                        if interrupted
+                        else (error or "Optimizer stopped before completing the experiment."),
+                        note="Stopped before submitting another scan." if interrupted else None,
                     )
                 optimizer.state.close()

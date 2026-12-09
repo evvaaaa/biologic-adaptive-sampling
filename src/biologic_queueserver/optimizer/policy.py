@@ -33,12 +33,21 @@ class ActiveLearningOptimizer(Optimizer):
     """Learn the current surface without assigning a scalar objective to scans."""
 
     def __init__(
-        self, initial: int, adaptive: int, seed: int, pool_size: int, output: Path
+        self,
+        initial: int,
+        adaptive: int,
+        seed: int,
+        pool_size: int,
+        output: Path,
+        *,
+        device: str = "simulation_biologic.queue",
+        experiment_id: str | None = None,
+        timeout: float = 180,
     ) -> None:
         if initial < 2 or adaptive < 1 or pool_size < 1:
             raise ValueError("Require >=2 initial scans, >=1 adaptive scan, and >=1 candidate.")
         self.next_trial_id = 0
-        self.experiment_id = uuid.uuid4().hex
+        self.experiment_id = experiment_id or uuid.uuid4().hex
         self.output = output
         self.initial = initial
         self.pool_size = pool_size
@@ -52,6 +61,8 @@ class ActiveLearningOptimizer(Optimizer):
             dtype=torch.double,
         )
         self.config = {
+            "device": device,
+            "acquisition_timeout": timeout,
             "parameter_bounds": {name: [-1.0, 1.0] for name in PARAMETERS},
             "minimum_window_width": MIN_WIDTH,
             "parameter_constraints": [
@@ -74,7 +85,7 @@ class ActiveLearningOptimizer(Optimizer):
             "scan_rate": SCAN_RATE,
             "step_size": 0.002,
             "cycles": 1,
-            "criterion": "integrated_latent_variance_reduction_per_simulated_second",
+            "criterion": "integrated_latent_variance_reduction_per_acquisition_second",
             "model": "GP current(initial_potential, measurement_potential); units: microampere",
         }
         source = hashlib.sha256()

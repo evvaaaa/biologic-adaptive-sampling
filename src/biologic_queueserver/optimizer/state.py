@@ -43,7 +43,7 @@ class ExperimentState:
         self.data = {
             "schema_version": 2,
             "experiment_id": experiment_id,
-            "name": f"simulation-active-learning-{experiment_id}",
+            "name": f"active-learning-{experiment_id}",
             "revision": 0,
             "created_at": now,
             "updated_at": now,

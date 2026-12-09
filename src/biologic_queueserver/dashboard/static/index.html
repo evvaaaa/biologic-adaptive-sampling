@@ -3,9 +3,31 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Adaptive CV dashboard</title><link rel="stylesheet" href="/style.css">
 <script src="/plotly.min.js" defer></script><script src="/app.js" defer></script>
+<script src="/dispatcher.js" defer></script>
 </head><body><main>
 <header><div class="eyebrow">BIOLOGIC · ADAPTIVE SAMPLING</div>
 <h1>CV dashboard</h1><p class="muted">Follow the experiment. Explore what each scan reveals.</p></header>
+<section class="panel" aria-labelledby="control-heading">
+<div class="section-title"><h2 id="control-heading">Experiment control</h2>
+<div class="controls"><button id="control-open" type="button" disabled>Open QueueServer environment</button>
+<button id="control-close" type="button" disabled>Close QueueServer environment</button></div></div>
+<p id="control-queue" class="muted" role="status">Connecting to dispatcher…</p>
+<form id="control-form">
+<fieldset id="control-fields" disabled><div class="controls">
+<label class="grow">BioLogic device<select id="control-device" name="device" required>
+<option value="">Select a device</option></select></label>
+<div id="control-options" class="controls"></div></div></fieldset>
+<details><summary>Fixed scan settings</summary><dl id="control-fixed" class="fixed-settings"></dl></details>
+<div class="controls control-actions">
+<button id="control-start" type="submit" disabled>Start experiment</button>
+<button id="control-stop" type="button" disabled>Stop experiment</button>
+<button id="control-view" type="button" disabled>View experiment</button>
+<button id="control-resolve" type="button" hidden disabled>Resolve interrupted operation</button>
+</div></form>
+<p id="control-operation" role="status">No active experiment.</p>
+<p id="control-message" class="muted" role="status"></p>
+<p id="control-error" class="error" role="alert"></p>
+</section>
 <nav aria-label="Dashboard views"><button id="experiments-tab" aria-pressed="true">Experiments</button>
 <button id="runs-tab" aria-pressed="false">CV run history</button></nav>
 <section id="experiments-view">

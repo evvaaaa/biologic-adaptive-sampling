@@ -1,8 +1,10 @@
 # Adaptive potentiostat scanning
 
 The [`biologic_queueserver.optimizer`](src/biologic_queueserver/optimizer) package
-is a simulation-only playground using bluesky-adaptive's generic optimizer
+uses bluesky-adaptive's generic optimizer
 interface, a BoTorch Gaussian process, and explicit JSON experiment history.
+Experiments can be launched and stopped from the dashboard's
+[Experiment control card](DASHBOARD.md#start-and-stop-an-experiment).
 
 ## Run from the container
 
@@ -43,15 +45,29 @@ On timeout, inspect QueueServer history: an in-flight plan is intentionally not
 aborted or removed automatically.
 
 The device-agnostic `biologic_cv_suggestions` plan accepts either `biologic.queue`
-or `simulation_biologic.queue`; its caller chooses. This optimizer currently
-selects **`simulation_biologic.queue`** and validates simulated data. Its model
-and preprocessing assume no hysteresis and are not ready for real CV experiments.
+or `simulation_biologic.queue`; its caller chooses. The optimizer's `--device`
+option selects either device and defaults to `simulation_biologic.queue` for CLI
+compatibility. The dashboard requires an explicit selection. The reader verifies
+the experiment ID and detector metadata and reads only that detector's channels.
+Device and acquisition timeout are saved in the experiment configuration.
+
+Selecting hardware does not change the mathematical model: preprocessing still
+rejects differing currents at repeated potentials, and fitting assumes
+deterministic measurements without hysteresis. Ordinary noisy/hysteretic CV
+measurements require a model/preprocessing extension. Device selection does not
+silently average or discard that disagreement.
+
+When connecting to a separate QueueServer container, set
+`QSERVER_CONTROL_ADDRESS=tcp://queueserver:60615`. Dashboard experiments run in
+the separate dispatcher service with bounded resources, persisted operation IDs,
+and coordinated stop/submission locking. CLI SIGINT/SIGTERM also request a stop
+after the current scan; no acquisition is forcibly aborted.
 
 ## Mathematical model and optimizer configuration
 
 The custom [ActiveLearningOptimizer](src/biologic_queueserver/optimizer/policy.py)
 implements bluesky-adaptive's generic `Optimizer` and `Checkpointable` protocols.
-A BoTorch GP chooses scans by expected uncertainty reduction per simulated
+A BoTorch GP chooses scans by expected uncertainty reduction per
 acquisition second. Trial IDs are assigned locally and observations are saved
 directly in the experiment history.
 
@@ -61,7 +77,7 @@ directly in the experiment history.
 | --- | --- |
 | Parameters | Initial potential $s$, lower vertex $l$, upper vertex $u$; continuous floats in $[-1,1]$ V |
 | Constraints | $l \le s \le u$ and $u-l \ge 0.1$ V |
-| Scan selection criterion | Maximize expected GP variance reduction per simulated acquisition second |
+| Scan selection criterion | Maximize expected GP variance reduction per acquisition second |
 | Observations | Covered measurements from `current_000` through `current_064`, plus `scan_seconds` and descriptive `mean_current` |
 | Default budget | 8 initial space-filling scans, then 8 adaptive scans |
 | Candidate pool / seed | 128 feasible Sobol candidates per adaptive choice / seed 42 |

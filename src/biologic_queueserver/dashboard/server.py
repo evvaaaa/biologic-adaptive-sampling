@@ -1,4 +1,4 @@
-"""Read-only HTTP service with independent experiment and Tiled boundaries."""
+"""Experiment analytics and a proxy to the independent execution service."""
 
 import json
 import logging
@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 from plotly.offline import get_plotlyjs
 from plotly.utils import PlotlyJSONEncoder
 
+from ..control_http import ControlError, DispatcherClient, read_body, send_json
 from .experiments import Experiments, identifier
 from .figures import build_figures
 from .reports import COLUMNS, NOTES, render_report
@@ -19,12 +20,13 @@ LOG = logging.getLogger(__name__)
 
 
 class Dashboard:
-    def __init__(self, experiments: Experiments, tiled: TiledRuns):
+    def __init__(self, experiments: Experiments, tiled: TiledRuns, dispatcher_uri=None):
         self.experiments = experiments
         self.tiled = tiled
         self.lock = threading.Lock()
         self.cache = {}
         self.plotly = get_plotlyjs().encode()
+        self.dispatcher = DispatcherClient(dispatcher_uri)
 
     def detail(self, experiment_id: str) -> dict:
         experiment = self.experiments.load(experiment_id)
@@ -51,6 +53,31 @@ class Dashboard:
 
 def make_server(dashboard: Dashboard, host: str = "127.0.0.1", port: int = 8080):
     class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            try:
+                payload = read_body(self, same_origin=True)
+                path = urlsplit(self.path).path
+                actions = {
+                    "/api/control/start": "/start",
+                    "/api/control/stop": "/stop",
+                    "/api/control/resolve": "/resolve",
+                    "/api/control/environment/open": "/environment/open",
+                    "/api/control/environment/close": "/environment/close",
+                }
+                if path not in actions:
+                    raise ControlError(404, "Not found")
+                data = dashboard.dispatcher.request(actions[path], payload)
+                status = 200
+            except ControlError as exc:
+                status, data = exc.status, {"error": str(exc)}
+            except Exception:
+                LOG.exception("Control request failed")
+                status, data = (
+                    503,
+                    {"error": "Control request failed; refresh status before retrying."},
+                )
+            send_json(self, status, data)
+
         def do_GET(self):
             request = urlsplit(self.path)
             query = parse_qs(request.query)
@@ -63,10 +90,13 @@ def make_server(dashboard: Dashboard, host: str = "127.0.0.1", port: int = 8080)
 
                 if request.path == "/healthz":
                     data = {"status": "ok"}
-                elif request.path in {"/", "/app.js", "/style.css"}:
+                elif request.path == "/api/control/status":
+                    data = dashboard.dispatcher.request("/status")
+                elif request.path in {"/", "/app.js", "/dispatcher.js", "/style.css"}:
                     asset, content_type = {
                         "/": ("index.html", "text/html; charset=utf-8"),
                         "/app.js": ("app.js", "application/javascript"),
+                        "/dispatcher.js": ("dispatcher.js", "application/javascript"),
                         "/style.css": ("style.css", "text/css"),
                     }[request.path]
                     data = files(__package__).joinpath("static", asset).read_bytes()
@@ -108,6 +138,8 @@ def make_server(dashboard: Dashboard, host: str = "127.0.0.1", port: int = 8080)
                         )
                 else:
                     status, data = 404, {"error": "Not found"}
+            except ControlError as exc:
+                status, data = exc.status, {"error": str(exc)}
             except (KeyError, FileNotFoundError):
                 status, data = 404, {"error": "Experiment, run, or channel not found"}
             except (ValueError, TypeError) as exc:

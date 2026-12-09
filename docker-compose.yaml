@@ -117,18 +117,56 @@ services:
       timeout: 3s
       retries: 10
 
+  dispatcher:
+    image: biologic-queueserver-queueserver:latest
+    init: true
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    restart: unless-stopped
+    command: ["python", "-m", "biologic_queueserver.dispatcher"]
+    cpus: ${DISPATCHER_CPUS:-2}
+    mem_limit: ${DISPATCHER_MEMORY:-2g}
+    stop_grace_period: 400s
+    environment:
+      HOME: /tmp
+      DISPATCHER_HOST: 0.0.0.0
+      DISPATCHER_OUT: /app/experiment_models
+      QSERVER_CONTROL_ADDRESS: tcp://queueserver:60615
+      QSERVER_INFO_ADDRESS: tcp://queueserver:60625
+      TILED_URI: http://tiled:8000
+      BLUESKY_ZMQ_SUBSCRIBE: document-proxy:60606
+      OPTIMIZER_THREADS: ${OPTIMIZER_THREADS:-2}
+      NO_PROXY: tiled,queueserver,localhost,127.0.0.1
+      no_proxy: tiled,queueserver,localhost,127.0.0.1
+    volumes:
+      - ./experiment_models:/app/experiment_models
+    depends_on:
+      queueserver:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8081/healthz', timeout=3).close()"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
   dashboard:
     image: biologic-queueserver-queueserver:latest
     init: true
     restart: unless-stopped
     command: ["python", "-m", "biologic_queueserver.dashboard"]
+    cpus: ${DASHBOARD_CPUS:-1}
+    mem_limit: ${DASHBOARD_MEMORY:-1g}
     environment:
       TILED_URI: http://tiled:8000
       DASHBOARD_HOST: 0.0.0.0
       DASHBOARD_PORT: 8080
       DASHBOARD_OUT: /app/experiment_models
-      NO_PROXY: tiled,localhost,127.0.0.1
-      no_proxy: tiled,localhost,127.0.0.1
+      DISPATCHER_URI: http://dispatcher:8081
+      NO_PROXY: tiled,dispatcher,localhost,127.0.0.1
+      no_proxy: tiled,dispatcher,localhost,127.0.0.1
     ports:
       - "127.0.0.1:${DASHBOARD_PORT:-8080}:8080"
     volumes:

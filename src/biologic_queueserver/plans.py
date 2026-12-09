@@ -184,6 +184,7 @@ def biologic_cv_suggestions(
     detector: BiologicQueueQueue,
     experiment_id: str | None = None,
     md: dict[str, Any] | None = None,
+    timeout: float = 3600,
 ) -> MsgGenerator[str]:
     """Adapt one bluesky-adaptive suggestion to CV on the caller's detector."""
     # The released runner supplies these three positional arguments. Scan settings
@@ -206,6 +207,7 @@ def biologic_cv_suggestions(
             scan_rate=0.1,
             step_size=0.002,
             cycles=1,
+            timeout=timeout,
             md={**(md or {}), "optimizer_experiment": experiment_id},
         )
     )

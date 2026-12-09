@@ -47,7 +47,9 @@ def main():
     from .tiled import TiledRuns
 
     with make_server(
-        Dashboard(experiments, TiledRuns(os.getenv("TILED_URI"))), args.host, args.port
+        Dashboard(experiments, TiledRuns(os.getenv("TILED_URI")), os.getenv("DISPATCHER_URI")),
+        args.host,
+        args.port,
     ) as server:
         logging.info("Dashboard listening on %s:%s", *server.server_address)
         try:

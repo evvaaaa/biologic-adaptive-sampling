@@ -33,12 +33,14 @@ For a closer look at an individual scan, choose a **Full-resolution scan** and s
 
 The selection score describes a prediction, not measured novelty or a confirmed discovery. Mean current is available as a measurement summary and is not the scan selection criterion.
 
-## Planned experiment controls
+## Start and stop an experiment
 
-The experiment start/stop card is not implemented yet. Its submission form must
-include a BioLogic device selector for `biologic.queue` and
-`simulation_biologic.queue`, alongside the initial scan count, adaptive scan
-count, candidate pool size, random seed, and acquisition timeout.
+The **Experiment control** card stays visible while browsing either dashboard
+view. Open the QueueServer environment, wait for it to become idle, and explicitly
+select a BioLogic device. Set the initial and adaptive scan counts, candidate
+pool size, random seed, and acquisition timeout, then select **Start experiment**.
+Defaults are 8 initial scans, 8 adaptive scans, 128 candidates, seed 42, and a
+180-second timeout. The fixed scan settings are shown below the form.
 
 The dashboard treats the selected device as a backend-provided identifier and
 label. It passes the identifier with the submission and displays the saved
@@ -46,18 +48,11 @@ configuration and measured results without branching on device type. All labels,
 plots, and exported reports use device-neutral terms such as "seconds" and
 "acquisition time".
 
-The backend must validate the chosen device, use it for acquisition, read its
-matching data channels, and record the choice in the experiment configuration.
-The current optimizer still explicitly selects one device and enforces
-simulation-only input; implementing the selector requires updating that backend
-contract. The model's existing assumptions about deterministic measurements and
-absence of hysteresis remain a separate constraint; see
+The dispatcher validates the chosen device, uses it for acquisition, reads its
+matching data channels, and records the choice in the experiment configuration.
+The model's existing assumptions about deterministic measurements and absence of
+hysteresis remain a separate constraint; see
 [the model documentation](POTENTIOSTAT_ADAPTIVE_SCANNING.md#gp-configuration-and-fitting).
-
-The card should also expose worker-environment open/close controls and a graceful
-stop that finishes the current scan without submitting another. Only one
-experiment may run at a time, and the worker cannot be closed during an active
-experiment. Model execution runs separately from dashboard request handling.
 
 ## Explore observed peaks
 

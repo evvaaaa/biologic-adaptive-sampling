@@ -159,6 +159,12 @@ function switchView(next) {
   changed(); window.dispatchEvent(new Event('resize'));
 }
 $('experiments-tab').onclick = () => switchView('experiments');
+window.addEventListener('follow-experiment', event => {
+  experiment = event.detail || ''; revision = null; experimentOffset = 0;
+  $('follow').checked = !experiment;
+  rawGeneration++; $('raw-curves').hidden = true; $('raw-message').textContent = '';
+  switchView('experiments');
+});
 $('download').onclick = () => {
   if (experiment) window.location.assign('/api/report?' + new URLSearchParams({id: experiment}));
 };
