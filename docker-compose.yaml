@@ -32,7 +32,7 @@ services:
     volumes:
       # Persistent worker metadata and SECoP logs; measured runs live in Tiled.
       - scan-data:/data
-      - ./out:/app/out
+      - ./ax_model_out:/app/ax_model_out
     depends_on:
       redis:
         condition: service_healthy
@@ -126,13 +126,13 @@ services:
       TILED_URI: http://tiled:8000
       DASHBOARD_HOST: 0.0.0.0
       DASHBOARD_PORT: 8080
-      DASHBOARD_OUT: /app/out
+      DASHBOARD_OUT: /app/ax_model_out
       NO_PROXY: tiled,localhost,127.0.0.1
       no_proxy: tiled,localhost,127.0.0.1
     ports:
       - "127.0.0.1:${DASHBOARD_PORT:-8080}:8080"
     volumes:
-      - ./out:/app/out:ro
+      - ./ax_model_out:/app/ax_model_out:ro
     healthcheck:
       test:
         - CMD

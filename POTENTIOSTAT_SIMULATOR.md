@@ -11,6 +11,23 @@ and every other non-CV technique raise an error before acquisition starts.
 Linked queues of CV items are supported; mixed-technique submissions fail
 atomically. Unsupported settings and queue operations raise errors.
 
+## Run a simulated CV scan
+
+The test device, `simulation_biologic`, is always available without hardware
+or a simulation environment variable. Start QueueServer using the setup above,
+then submit a CV scan:
+
+```bash
+docker compose exec queueserver qserver queue add plan \
+  '{"name":"biologic_cv","args":["simulation_biologic.queue"],"kwargs":{"initial_potential":0.1,"upper_vertex_potential":1,"lower_vertex_potential":-1,"final_potential":0.1,"scan_rate":0.1,"step_size":0.002}}'
+docker compose exec queueserver qserver queue start
+```
+
+If `qserver` is installed on your host, the same commands work without
+`docker compose exec queueserver`. Its default address is
+`tcp://localhost:60615`; change `QSERVER_ZMQ_CONTROL_ADDRESS` for a different port.
+Starting the queue also runs any previously queued items.
+
 ## Feature curves
 
 There are ten features, each a single rounded Gaussian current peak. At the

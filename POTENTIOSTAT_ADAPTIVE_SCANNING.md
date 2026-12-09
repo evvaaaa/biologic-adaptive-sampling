@@ -9,7 +9,7 @@ and a BoTorch Gaussian process.
 From this directory:
 
 ```bash
-mkdir -p out
+mkdir -p ax_model_out
 docker compose up -d --build
 docker compose exec queueserver qserver environment open
 # Wait for an open, idle worker. The queue must be empty.
@@ -19,8 +19,8 @@ docker compose exec --user "$(id -u):$(id -g)" -e HOME=/tmp queueserver \
 ```
 
 Keep an already-open environment open; do not issue another open request.
-The explicit execution user makes files in the bind-mounted `./out:/app/out`
-host-owned without changing the QueueServer worker's user. Create `out/` before
+The explicit execution user makes files in the bind-mounted `./ax_model_out:/app/ax_model_out`
+host-owned without changing the QueueServer worker's user. Create `ax_model_out/` before
 Compose starts, rather than allowing Docker to create a root-owned directory.
 
 Rebuild the container image after changing dependencies, optimizer code, report
@@ -47,79 +47,92 @@ or `simulation_biologic.queue`; its caller chooses. This optimizer currently
 selects **`simulation_biologic.queue`** and validates simulated data. Its model
 and preprocessing assume no hysteresis and are not ready for real CV experiments.
 
-## What it learns
+## Mathematical model and Ax configuration
 
-1. Vary initial potential and both voltage vertices within [-1, 1] V, keeping
-   initial potential inside a window at least 0.1 V wide.
-2. Run one cycle at 0.1 V/s and 0.002 V resolution; final potential equals initial.
-3. Read the matching successful run's buffered arrays from Tiled, allowing for
-   writer lag. Interpolate currents onto a fixed 65-point voltage grid, **only
-   where the scan actually measured**. Missing regions are not zero-filled.
-4. Fit a GP for `current(initial potential, measurement potential)`. This assumes
-   vertices affect coverage but not current at a covered point, as in this
-   simulator. Repeated trajectory samples are not independent measurements.
-5. Score a feasible Sobol candidate pool by joint expected integrated **latent
-   variance reduction** over a fixed reference set, divided by simulated
-   acquisition seconds. Joint covariance prevents correlated samples from being
-   counted independently. With these settings:
+The custom [ActiveLearningOptimizer](src/biologic_queueserver/optimizer/policy.py)
+uses Ax to record trials and measurements. A separate BoTorch GP chooses scans
+by expected uncertainty reduction per simulated acquisition second.
 
-   ```text
-   scan seconds = 2 * (upper vertex - lower vertex) / scan rate
-   selection score = expected variance reduction / scan seconds
-   ```
+### Ax configuration
 
-The cost is physical simulated scan duration, not container wall time. The GP
-uses a tiny fixed numerical noise floor, not actual simulated noise. The learner
-does not access the simulator's hidden features or analytic current function.
-Model uncertainty is not a guarantee of discovering all ten features; sixteen
-scans are a playground budget, and the representation is coarser than acquired data.
+| Setting | Configuration |
+| --- | --- |
+| Parameters | Initial potential $s$, lower vertex $l$, upper vertex $u$; continuous floats in $[-1,1]$ V |
+| Constraints | $l \le s \le u$ and $u-l \ge 0.1$ V |
+| Scan selection criterion | Maximize expected GP variance reduction per simulated acquisition second |
+| Ax bookkeeping objective | `mean_current` (voltage-averaged current); unused for scan selection |
+| Tracking metrics | `current_000` through `current_064`, plus `scan_seconds` |
+| Default budget | 8 initial space-filling scans, then 8 adaptive scans |
+| Candidate pool / seed | 128 feasible Sobol candidates per adaptive choice / seed 42 |
+| Execution | One scan at a time; no uncertainty-based stopping threshold |
 
-Ax's `mean_current` objective is a stable recording metric, **not the quantity
-the policy maximizes**. The script specializes bluesky-adaptive's `AxOptimizer`
-to select scans using the current GP instead of fitting obsolete novelty scores
-or using default scalar-objective expected improvement.
+We do not try to maximize mean current. The `AxOptimizer` wrapper requires an
+objective configuration, so `mean_current` supplies a recorded scalar metric
+for that configuration. The custom `suggest()` bypasses Ax's default generation
+and selects scans using uncertainty reduction per second. It registers choices
+with `Client.attach_trial()` and records results with `Client.complete_trial()`.
+Ax's own best-trial query would rank mean current and should not be used to
+assess this learning policy.
 
-## Outputs and dashboard
+### GP configuration and fitting
 
-Open the [dashboard](http://localhost:8080) to follow progress, overlay scan curves,
-and inspect selection scores, voltage windows, durations, observed peaks, and trial
-settings. The optimizer publishes state independently of the dashboard service.
+One shared `SingleTaskGP` learns $I(s,v)$, where $v$ is measurement potential.
+Each acquired curve is interpolated onto the covered portion of a fixed
+65-point grid spanning $[-1,1]$ V. Missing regions are omitted, and identical
+$(s,v)$ inputs are deduplicated. Vertices determine coverage rather than the
+current at a covered point. This assumes deterministic measurements without
+hysteresis; conflicting repeated measurements are rejected.
 
-Every experiment has a unique ID and writes:
+Inputs are normalized to $[0,1]^2$; currents remain in µA and are standardized
+across the pooled observations. With BoTorch 0.18.1 defaults, the model uses a
+constant mean and an RBF kernel with a separate learned length scale for each
+input, default log-normal length-scale priors, and no separate kernel amplitude.
+The fixed observation variance is $10^{-6}$ µA² for numerical regularization;
+noise is not learned. Before each adaptive choice, the GP is rebuilt from all
+measurements and fitted by exact marginal likelihood with priors, using
+L-BFGS-B. See [model.py](src/biologic_queueserver/optimizer/model.py).
 
-- `out/<id>.partial.json`: native Ax Client checkpoint, updated after each scan.
-- `out/<id>.completed.json`: native Ax Client export, verified on successful completion.
-- `out/<id>.runs.json`: versioned dashboard snapshot with configuration, measured
-  descriptors, per-trial Tiled run IDs, selection diagnostics, phase labels, and
-  current trial/lifecycle state. Written atomically at each stage.
-- `out/<id>.heartbeat.json`: activity timestamp, refreshed every three seconds.
+### Scan selection
 
-The dashboard shows progress during acquisition. Buffered CV curves appear after
-acquisition finishes and Tiled stores the arrays. Saved grid curves and analytics
-remain available without Tiled; raw trajectories require the retained Tiled store.
-Observed peaks compare resolved maxima in the saved grid, not a confirmed count of
-underlying simulator features. Mean current is not the policy's selection score.
+For candidate $p=(s,l,u)$, let $X_p$ be its covered GP inputs, $C_n$ the current
+latent posterior covariance in µA², and $R$ a fixed set of 256 Sobol reference
+points over the normalized input square (seed `seed + 1`). The average predicted
+variance reduction is
 
-Offline HTML reports are now exported by the dashboard rather than the optimizer:
+$$
+\Delta_n(p)=\frac{1}{256}\operatorname{tr}\!\left[
+C_n(R,X_p)\left(C_n(X_p,X_p)+10^{-6}I\right)^{-1}C_n(X_p,R)
+\right].
+$$
 
-```bash
-docker compose run --rm --no-deps --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$PWD/out:/app/out:rw" dashboard \
-  python -m biologic_queueserver.dashboard --report-only
+This scores the scan jointly, accounting for correlations between its samples.
+For one cycle $s\rightarrow u\rightarrow l\rightarrow s$ at $r=0.1$ V/s,
+
+$$
+T(p)=\frac{2(u-l)}{r},\qquad
+p_{n+1}=\underset{p\in\mathcal P_n}{\arg\max}\;\frac{\Delta_n(p)}{T(p)}.
+$$
+
+Initial scans take feasible Sobol points without GP ranking. Adaptive choices
+maximize this score over the unused candidate pool, replenished after each
+selection. Cost is simulated acquisition time, excluding computation and
+transfer time. Peak detection does not drive selection, and reduced model
+uncertainty does not guarantee discovery of every underlying feature.
+
+```mermaid
+flowchart TD
+    A[Initial feasible Sobol scans] --> B[Measured grid currents]
+    B --> C[Refit GP of current versus initial and measurement potential]
+    C --> D[Score candidates by joint variance reduction per second]
+    D --> E[Select next scan]
+    E --> B
+    E -. Register parameters .-> F[Ax trials and outcomes]
+    B -. Complete trial .-> F
 ```
 
-You can also download a report for the selected experiment from the web interface.
-See [DASHBOARD.md](DASHBOARD.md) for more options and compatibility with older files.
+## Saved Ax state
 
-Raw curves remain in Tiled. Each acquired run records `optimizer_experiment`
-and suggestion/correlation metadata. Partial snapshots remain useful after failure;
-there is no resume command yet. Native Ax JSON stores observations and experiment
-configuration, not the live external GP or document listener. Load it using the
-modern `ax.Client` API:
-
-```python
-from ax import Client
-
-client = Client.load_from_json_file("/app/out/<id>.completed.json")
-print(client.summarize())
-```
+The Ax experiment state is written to `ax_model_out/<id>.partial.json` and
+updated after each new reading (completed scan). A successful experiment also
+writes `ax_model_out/<id>.completed.json`. These files contain the Ax configuration
+and recorded observations; the external GP is rebuilt from measurements.

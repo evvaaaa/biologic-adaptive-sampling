@@ -186,7 +186,7 @@ def run(args: argparse.Namespace) -> None:
             try:
                 path = optimizer.export(run_uids, completed=completed)
                 LOG.info("Saved %s Ax state: %s", "completed" if completed else "partial", path)
-                LOG.info("Host output: out/%s", path.name)
+                LOG.info("Host output: ax_model_out/%s", path.name)
             except BaseException as exc:
                 error = error or str(exc) or type(exc).__name__
                 completed = False
