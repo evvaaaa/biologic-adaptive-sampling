@@ -114,6 +114,31 @@ def fit_response_model(records: list[dict]) -> SingleTaskGP:
     return model
 
 
+def response_surface(model: SingleTaskGP, record_count: int) -> dict:
+    """Small, JSON-safe posterior snapshot; plotting never needs to refit a GP."""
+    starts = np.linspace(-1, 1, 41)
+    voltage, initial = np.meshgrid(GRID, starts)
+    points = torch.tensor(np.column_stack((initial.ravel(), voltage.ravel())), dtype=torch.double)
+    means, deviations = [], []
+    # Independent batches bound temporary posterior covariance memory.
+    with torch.no_grad():
+        for batch in ((points + 1) / 2).split(256):
+            posterior = model.posterior(batch)
+            means.append(posterior.mean.squeeze(-1))
+            deviations.append(posterior.variance.squeeze(-1).clamp_min(0).sqrt())
+    mean = torch.cat(means).reshape(len(starts), len(GRID))
+    std = torch.cat(deviations).reshape_as(mean)
+    if not torch.isfinite(mean).all() or not torch.isfinite(std).all():
+        raise ValueError("GP produced a nonfinite response surface.")
+    return {
+        "record_count": record_count,
+        "initial_potential": starts.tolist(),
+        "measurement_potential": GRID.tolist(),
+        "mean": mean.tolist(),
+        "std": std.tolist(),
+    }
+
+
 def variance_reduction(
     model: SingleTaskGP, parameters: dict[str, float], reference: torch.Tensor
 ) -> float:

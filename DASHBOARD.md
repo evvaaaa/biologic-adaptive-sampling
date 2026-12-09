@@ -33,6 +33,27 @@ For a closer look at an individual scan, choose a **Full-resolution scan** and s
 
 The selection score describes a prediction, not measured novelty or a confirmed discovery. Mean current is available as a measurement summary and is not the scan selection criterion.
 
+## Explore the learned current surface
+
+**Learned current surface** shows two heatmaps: GP predicted current and model
+uncertainty (latent standard deviation), both in µA. The horizontal axis is
+measurement potential and the vertical axis is initial potential. Scan vertices
+determine which grid points are measured, rather than adding model input axes.
+
+Dots mark every measured grid point: blue for space-filling scans and orange for
+adaptive scans. Hover to inspect the scan number and measured current. Choose a
+peak region in the plot menu to zoom both maps to a neighborhood of an observed
+peak, or use ordinary plot zoom to inspect any region. Early predictions can be
+poorly constrained; use the uncertainty map alongside the predicted current.
+
+After every scan, including the final scan, the optimizer fits the accumulated
+measurements and saves the two grids with the snapshot. Adaptive selection reuses
+that fit. The dashboard reads saved predictions without fitting a model, and the
+maps are included in offline reports. Older snapshots without saved predictions
+show an availability message. During processing, an already displayed map stays
+visible with a message that it shows the previous fit and its measured points.
+The new map and markers replace it together, preserving the selected zoom.
+
 ## Start and stop an experiment
 
 The **Experiment control** card stays visible while browsing either dashboard

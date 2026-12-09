@@ -24,6 +24,9 @@ NOTES = (
     "prominence; they do not count confirmed underlying chemical features. "
     "The policy selects expected GP variance reduction per acquisition second. "
     "Mean current is recorded for inspection and is not the selection criterion."
+    " Heatmaps show GP predicted current and latent standard deviation in µA. "
+    "Dots mark measured grid points; the region menu zooms to observed peak neighborhoods. "
+    "The two model inputs are initial and measurement potential; scan vertices control coverage."
 )
 
 
@@ -31,7 +34,7 @@ def render_report(experiment: dict) -> str:
     result = build_figures(experiment)
     figures = result["figures"]
     plots = []
-    for key in ("curves", "overview", "peaks"):
+    for key in ("curves", "overview", "surface", "peaks"):
         figure = figures[key]
         if figure is not None:
             plots.append(
@@ -39,6 +42,8 @@ def render_report(experiment: dict) -> str:
                     full_html=False, include_plotlyjs=not plots, config={"responsive": True}
                 )
             )
+        elif key == "surface":
+            plots.append("<p>No model heatmap saved for these measurements.</p>")
     head = "".join(f"<th>{escape(key)}</th>" for key in COLUMNS)
     body = "".join(
         "<tr>"

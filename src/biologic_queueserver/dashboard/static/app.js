@@ -28,6 +28,18 @@ function options(id, items, selected, label, value) {
 function plot(id, figure) {
   $(id).hidden = !figure;
   if (!figure) { Plotly.purge($(id)); return Promise.resolve(); }
+  // Plotly's region-menu relayouts are not retained by uirevision alone.
+  const previous = $(id).layout;
+  if (id === 'surface' && previous?.uirevision === figure.layout.uirevision) {
+    for (const axis of ['xaxis', 'xaxis2', 'yaxis', 'yaxis2']) {
+      figure.layout[axis] = {...figure.layout[axis],
+        range: previous[axis].range.slice(), autorange: previous[axis].autorange};
+    }
+    const menu = previous.updatemenus[0];
+    const label = menu.buttons[menu.active || 0]?.label;
+    figure.layout.updatemenus[0].active = Math.max(0,
+      figure.layout.updatemenus[0].buttons.findIndex(button => button.label === label));
+  }
   return Plotly.react($(id), figure.data, figure.layout, config);
 }
 function rawFigure(payload, key) {
@@ -58,6 +70,15 @@ async function renderExperiment(data) {
   $('no-peaks').hidden = data.peak_count !== 0;
   $('configuration').textContent = JSON.stringify(data.config, null, 2);
   $('notes').textContent = data.notes;
+  const updatingSurface = !data.response_surface && data.status === 'processing'
+    && $('surface').layout?.uirevision === data.experiment_id;
+  $('surface-status').textContent = data.response_surface
+    ? `Model updated through scan ${data.response_surface.record_count}. Uncertainty is the latent current standard deviation (µA).`
+    : (data.status === 'processing'
+      ? `Updating the model with ${data.records.length} completed scan(s)…${updatingSurface ? ' Showing the previous model and its measured points until the update is ready.' : ''}`
+      : data.records.length
+      ? 'No model heatmap saved for these measurements. New experiments save a heatmap after each scan is processed.'
+      : 'Waiting for the first processed measurement to learn the current surface.');
   const table = $('trials'); table.replaceChildren();
   const header = table.createTHead().insertRow();
   for (const column of data.columns) {
@@ -86,7 +107,9 @@ async function renderExperiment(data) {
     record => `Scan ${record.trial + 1} · ${record.run_uid.slice(0, 8)} · ${record.phase || 'phase unavailable'}`,
     record => record.run_uid);
   $('load-raw').disabled = !scans.length;
-  await Promise.all(['curves', 'overview', 'peaks'].map(id => plot(id, data.figures[id])));
+  await Promise.all(['curves', 'overview', 'surface', 'peaks']
+    .filter(id => id !== 'surface' || !updatingSurface)
+    .map(id => plot(id, data.figures[id])));
 }
 async function refreshExperiments(token) {
   const list = await get('/api/experiments', {q: $('experiment-search').value, offset: experimentOffset});

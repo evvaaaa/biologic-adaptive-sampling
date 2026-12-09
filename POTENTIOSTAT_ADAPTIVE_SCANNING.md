@@ -97,9 +97,16 @@ across the pooled observations. With BoTorch 0.18.1 defaults, the model uses a
 constant mean and an RBF kernel with a separate learned length scale for each
 input, default log-normal length-scale priors, and no separate kernel amplitude.
 The fixed observation variance is $10^{-6}$ µA² for numerical regularization;
-noise is not learned. Before each adaptive choice, the GP is rebuilt from all
-measurements and fitted by exact marginal likelihood with priors, using
-L-BFGS-B. See [model.py](src/biologic_queueserver/optimizer/model.py).
+noise is not learned. After each scan, the GP is rebuilt from all measurements
+and fitted by exact marginal likelihood with priors, using L-BFGS-B. The next
+adaptive choice reuses that fit. See [model.py](src/biologic_queueserver/optimizer/model.py).
+
+Each fit also produces a saved response surface over 41 initial potentials and
+the 65 measurement potentials. Posterior mean current and latent standard
+deviation are stored in µA, with rows indexing initial potential and columns
+indexing measurement potential. Predictions are evaluated in batches to bound
+temporary covariance memory. The final scan receives the same update as earlier
+scans. These grids support live heatmaps and offline reports without refitting.
 
 ### Scan selection
 
@@ -161,6 +168,10 @@ Each experiment document contains:
   normalized integration reference points.
 - Application version, optimizer source SHA-256, optional `APPLICATION_REVISION`
   environment value, and relevant dependency versions.
+- Optional `response_surface`: the fitted record count, physical potential axes,
+  and posterior `mean` and `std` grids in µA. A missing or null surface means no
+  prediction was saved or the latest measurements are still being processed.
+  Acquired records are saved before fitting; a failed fit cannot discard them.
 
 Raw buffered curves remain in Tiled and require retaining Tiled's storage. The
 JSON contains all observations used for GP fitting, allowing offline inspection

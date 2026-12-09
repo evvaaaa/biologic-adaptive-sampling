@@ -7,6 +7,123 @@ from plotly.subplots import make_subplots
 from .analytics import observed_peaks, trial_rows
 
 
+def surface_figure(experiment: dict, rows: list[dict], peaks: list[dict]) -> go.Figure | None:
+    surface = experiment.get("response_surface")
+    if surface is None:
+        return None
+    figure = make_subplots(
+        rows=2,
+        cols=1,
+        subplot_titles=("Predicted current (µA)", "Uncertainty · standard deviation (µA)"),
+        vertical_spacing=0.18,
+    )
+    for number, (key, scale) in enumerate((("mean", "Viridis"), ("std", "Magma")), 1):
+        figure.add_trace(
+            go.Heatmap(
+                x=surface["measurement_potential"],
+                y=surface["initial_potential"],
+                z=surface[key],
+                colorscale=scale,
+                zmin=0 if key == "std" else None,
+                colorbar={
+                    "title": {"text": "µA"},
+                    "len": 0.41,
+                    "y": 0.795 if number == 1 else 0.205,
+                },
+                hovertemplate=(
+                    "Measurement: %{x:.4f} V<br>Initial: %{y:.4f} V<br>"
+                    + ("Predicted current" if key == "mean" else "Standard deviation")
+                    + ": %{z:.4g} µA<extra></extra>"
+                ),
+                name=key,
+                uid=f"surface-{key}",
+            ),
+            row=number,
+            col=1,
+        )
+        for phase, color in (
+            ("space-filling", "#2563eb"),
+            ("adaptive", "#ea580c"),
+            ("not recorded", "#64748b"),
+        ):
+            points = [
+                (potential, row["initial_potential"], row["trial_index"] + 1, value)
+                for row in rows
+                if row["phase"] == phase
+                for index, potential in enumerate(experiment["config"]["voltage_grid"])
+                if (value := row.get(f"current_{index:03d}")) is not None
+            ]
+            if not points:
+                continue
+            figure.add_trace(
+                go.Scatter(
+                    x=[p[0] for p in points],
+                    y=[p[1] for p in points],
+                    mode="markers",
+                    customdata=[[p[2], p[3]] for p in points],
+                    name=phase,
+                    uid=f"surface-{number}-{phase}",
+                    legendgroup=phase,
+                    showlegend=number == 1,
+                    marker={"size": 5, "color": color, "line": {"color": "white", "width": 0.8}},
+                    hovertemplate=(
+                        "Scan %{customdata[0]}<br>Measurement: %{x:.4f} V"
+                        "<br>Initial: %{y:.4f} V"
+                        "<br>Measured current: %{customdata[1]:.4g} µA"
+                        "<extra>%{fullData.name}</extra>"
+                    ),
+                ),
+                row=number,
+                col=1,
+            )
+    voltage = surface["measurement_potential"]
+    regions = [("Full potential range", [voltage[0], voltage[-1]])]
+    for peak in peaks:
+        center = peak["index"]
+        regions.append(
+            (
+                f"Peak region near {voltage[center]:.3f} V",
+                [voltage[max(0, center - 3)], voltage[min(len(voltage) - 1, center + 3)]],
+            )
+        )
+    figure.update_xaxes(title_text="Measurement potential (V)", range=regions[0][1])
+    figure.update_yaxes(
+        title_text="Initial potential (V)",
+        range=[surface["initial_potential"][0], surface["initial_potential"][-1]],
+    )
+    figure.update_layout(
+        template="plotly_white",
+        height=850,
+        margin={"t": 125, "b": 60},
+        legend={"orientation": "h", "y": 1.12},
+        updatemenus=[
+            {
+                "type": "dropdown",
+                "x": 0,
+                "y": 1.22,
+                "xanchor": "left",
+                "yanchor": "top",
+                "buttons": [
+                    {
+                        "label": label,
+                        "method": "relayout",
+                        "args": [
+                            {
+                                "xaxis.range": bounds,
+                                "xaxis2.range": bounds,
+                                "xaxis.autorange": False,
+                                "xaxis2.autorange": False,
+                            }
+                        ],
+                    }
+                    for label, bounds in regions
+                ],
+            }
+        ],
+    )
+    return figure
+
+
 def build_figures(experiment: dict) -> dict:
     rows = trial_rows(experiment)
     indices = [row["trial_index"] for row in rows]
@@ -174,7 +291,12 @@ def build_figures(experiment: dict) -> dict:
     curves.update_layout(
         template="plotly_white", height=440, xaxis_title="Potential (V)", yaxis_title="Current (µA)"
     )
-    figures = {"curves": curves, "overview": figure, "peaks": peak_figure}
+    figures = {
+        "curves": curves,
+        "overview": figure,
+        "peaks": peak_figure,
+        "surface": surface_figure(experiment, rows, peaks),
+    }
     for item in figures.values():
         if item is not None:
             item.update_layout(uirevision=experiment["experiment_id"])

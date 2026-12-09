@@ -41,6 +41,45 @@ def read_json(path: Path) -> dict:
     return data
 
 
+def validate_surface(surface: dict, record_count: int, voltage: list) -> None:
+    """Reject stale or malformed posterior grids before constructing figures."""
+    if not isinstance(surface, dict) or type(surface.get("record_count")) is not int:
+        raise ValueError("Invalid response surface metadata.")
+    if surface["record_count"] != record_count or record_count == 0:
+        raise ValueError("Response surface must describe all recorded scans.")
+    axes = []
+    for key in ("initial_potential", "measurement_potential"):
+        axis = surface.get(key)
+        if (
+            not isinstance(axis, list)
+            or len(axis) < 2
+            or any(type(x) not in (int, float) or not math.isfinite(x) for x in axis)
+            or any(a >= b for a, b in zip(axis, axis[1:], strict=False))
+        ):
+            raise ValueError("Expected increasing finite response surface axes.")
+        axes.append(axis)
+    if axes[1] != voltage:
+        raise ValueError("Response surface must use the experiment voltage grid.")
+    for key in ("mean", "std"):
+        matrix = surface.get(key)
+        if (
+            not isinstance(matrix, list)
+            or len(matrix) != len(axes[0])
+            or any(
+                not isinstance(row, list)
+                or len(row) != len(axes[1])
+                or any(
+                    type(value) not in (int, float)
+                    or not math.isfinite(value)
+                    or (key == "std" and value < 0)
+                    for value in row
+                )
+                for row in matrix
+            )
+        ):
+            raise ValueError("Invalid response surface mean or standard deviation.")
+
+
 def validate(data: dict, experiment_id: str) -> dict:
     if data.get("schema_version") not in (1, 2):
         raise ValueError(f"Unsupported snapshot schema: {data.get('schema_version')}")
@@ -104,6 +143,8 @@ def validate(data: dict, experiment_id: str) -> dict:
                 raise ValueError("Invalid selection diagnostic.")
         if record.get("run_uid") is not None:
             identifier(record["run_uid"])
+    if data.get("response_surface") is not None:
+        validate_surface(data["response_surface"], len(records), grid)
     current = data.get("current_trial")
     if current is not None:
         if not isinstance(current, dict) or type(current.get("trial")) is not int:

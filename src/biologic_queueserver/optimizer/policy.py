@@ -19,6 +19,7 @@ from .model import (
     covered_indices,
     fit_response_model,
     information_rate,
+    response_surface,
     scan_seconds,
     training_data,
     variance_reduction,
@@ -52,6 +53,7 @@ class ActiveLearningOptimizer(Optimizer):
         self.initial = initial
         self.pool_size = pool_size
         self.records: list[dict] = []
+        self.model = None
         self.pending: dict[int, dict] = {}
         self.selection: dict[int, dict] = {}
         self.candidates = candidate_scans(initial + adaptive + pool_size, seed)
@@ -142,8 +144,8 @@ class ActiveLearningOptimizer(Optimizer):
             parameters = self.candidates.pop(0)
             diagnostics = {"phase": "space-filling"}
         else:
-            # Refit on MEASUREMENTS, not on obsolete acquisition/reward values.
-            model = fit_response_model(self.records)
+            # Use the latest fit to measured currents for adaptive selection.
+            model = self.model
             # Keep the scored pool size fixed; unused Sobol points replenish it
             # after each selected candidate is removed.
             available = self.candidates[: self.pool_size]
@@ -213,12 +215,24 @@ class ActiveLearningOptimizer(Optimizer):
         # Reject conflicting observations before accepting a trial into history.
         training_data([*self.records, record])
         records = [*self.records, record]
+        # Persist the acquired data before fitting so a fit failure cannot lose it.
         self.state.publish(
-            status="ready", current_trial=None, records=records, policy=self.policy_state()
+            status="processing",
+            records=records,
+            response_surface=None,
+            policy=self.policy_state(),
         )
         self.records = records
         self.pending.pop(trial)
         self.selection.pop(trial)
+        # Reuse this exact fit for the next adaptive selection, including the final
+        # scan in the displayed posterior even when no further scan is requested.
+        self.model = fit_response_model(self.records)
+        self.state.publish(
+            status="ready",
+            current_trial=None,
+            response_surface=response_surface(self.model, len(self.records)),
+        )
         LOG.info("Completed scan %s; snapshot %s", len(self.records), self.checkpoint_path)
 
     def checkpoint(self) -> None:
