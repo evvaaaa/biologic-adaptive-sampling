@@ -28,6 +28,16 @@
 <p id="control-message" class="muted" role="status"></p>
 <p id="control-error" class="error" role="alert"></p>
 </section>
+<section class="panel" aria-labelledby="scan-heading">
+<h2 id="scan-heading">Single CV scan</h2>
+<p class="muted">Submit one CV scan without starting an adaptive experiment. Results appear in CV run history.</p>
+<form id="scan-form"><fieldset id="scan-fields" disabled><div class="controls">
+<label class="grow">BioLogic device<select id="scan-device" name="device" required>
+<option value="">Select a device</option></select></label>
+<div id="scan-options" class="controls"></div></div></fieldset>
+<div class="controls control-actions"><button id="scan-submit" type="submit" disabled>Submit CV scan</button></div>
+</form><p id="scan-message" role="status"></p><p id="scan-error" class="error" role="alert"></p>
+</section>
 <nav aria-label="Dashboard views"><button id="experiments-tab" aria-pressed="true">Experiments</button>
 <button id="runs-tab" aria-pressed="false">CV run history</button></nav>
 <section id="experiments-view">

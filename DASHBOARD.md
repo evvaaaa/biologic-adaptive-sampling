@@ -1,5 +1,14 @@
 # Adaptive CV dashboard
 
+## Submit a single CV scan
+
+Use the **Single CV scan** card to select a device and enter the potentials,
+scan rate, step size, cycles, and acquisition timeout. Open the QueueServer
+environment first; submission requires an idle worker and an empty queue. The
+scan runs directly without starting an adaptive experiment, and its result is
+available in **CV run history**. If submission is reported as uncertain,
+inspect QueueServer before submitting another scan.
+
 The dashboard brings live experiment monitoring, CV comparisons, learning analytics, and scan history into one place. Open <http://localhost:8080> while the dashboard is running to follow an experiment or explore previous measurements.
 
 Experiment history comes from versioned JSON snapshots and remains available

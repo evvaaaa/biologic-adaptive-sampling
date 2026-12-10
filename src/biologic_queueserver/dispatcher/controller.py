@@ -16,6 +16,7 @@ from pathlib import Path
 from ..control_http import ControlError
 from ..execution import (
     DEVICES,
+    CV_OPTIONS,
     FIXED_SETTINGS,
     OPTIONS,
     ExperimentQueue,
@@ -23,6 +24,7 @@ from ..execution import (
     checked_reply,
     preflight,
     validate_settings,
+    validate_cv_settings,
 )
 from ..optimizer.state import save_json
 
@@ -179,6 +181,7 @@ class Controller:
             return {
                 "devices": DEVICES,
                 "options": OPTIONS,
+                "cv_options": CV_OPTIONS,
                 "fixed_settings": FIXED_SETTINGS,
                 "queue": queue,
                 "operation": self._public_job(),
@@ -191,6 +194,9 @@ class Controller:
                     and empty
                     and not mode.get("loop")
                     and not mode.get("ignore_failures"),
+                    "scan": not self.closing and queue.get("connected", False)
+                    and not active and idle and exists and empty
+                    and not mode.get("loop") and not mode.get("ignore_failures"),
                     "open": not self.closing and not active and idle and not exists,
                     "close": not self.closing and not active and idle and exists and empty,
                     "stop": bool(
@@ -297,6 +303,39 @@ class Controller:
                 self._save()
                 raise ControlError(503, self.job["error"]) from exc
             return copy.deepcopy(self.job)
+
+    def scan(self, payload):
+        if set(payload) != {"operation_id", "settings"}:
+            raise ValueError("Provide operation_id and settings.")
+        identifier = operation_id(payload["operation_id"])
+        settings = validate_cv_settings(payload["settings"])
+        with self.lock:
+            self._refresh()
+            path = self.directory / "scans" / f"{identifier}.json"
+            if path.exists():
+                saved = json.loads(path.read_text())
+                if saved["settings"] != settings:
+                    raise ControlError(409, "This scan identifier has different settings.")
+                if saved["status"] != "submitted":
+                    raise ControlError(409, "Scan submission is uncertain. Inspect QueueServer before submitting again.")
+                return saved
+            if self.closing or self.job and self.job["status"] in ACTIVE:
+                raise ControlError(409, "An experiment is active or requires reconciliation.")
+            try:
+                status = preflight(self.manager)
+            except RuntimeError as exc:
+                raise ControlError(409, str(exc)) from exc
+            path.parent.mkdir(parents=True, exist_ok=True)
+            saved = {"operation_id": identifier, "settings": settings, "status": "submitting"}
+            save_json(path, saved)
+            kwargs = {key: value for key, value in settings.items() if key != "device"}
+            kwargs.update(detector=settings["device"], md={"dashboard_scan_id": identifier})
+            checked_reply(self.manager.item_add({"item_type": "plan", "name": "biologic_cv", "kwargs": kwargs}))
+            if not status.get("queue_autostart_enabled"):
+                checked_reply(self.manager.queue_start())
+            saved["status"] = "submitted"
+            save_json(path, saved)
+            return saved
 
     def stop(self, payload):
         with self.lock:

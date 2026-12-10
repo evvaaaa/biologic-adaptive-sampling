@@ -1,7 +1,7 @@
 'use strict';
 (() => {
   const el = id => document.getElementById('control-' + id);
-  let state, configured = false, polling = false, mutating = false, timer, pendingStart;
+  let state, configured = false, polling = false, mutating = false, timer, pendingStart, pendingScan;
   const words = value => String(value || '').replaceAll('_', ' ');
   async function request(path, payload) {
     const response = await fetch('/api/control/' + path, {
@@ -17,6 +17,14 @@
   function configure(data) {
     for (const device of data.devices) {
       el('device').appendChild(new Option(device.label, device.id));
+      document.getElementById('scan-device').appendChild(new Option(device.label, device.id));
+    }
+    for (const [name, spec] of Object.entries(data.cv_options)) {
+      const label = document.createElement('label'), input = document.createElement('input');
+      label.textContent = spec.label; input.name = name; input.type = 'number';
+      input.min = spec.min; input.max = spec.max; input.value = spec.default;
+      input.step = name === 'cycles' ? '1' : 'any'; input.required = true;
+      label.appendChild(input); document.getElementById('scan-options').appendChild(label);
     }
     for (const [name, spec] of Object.entries(data.options)) {
       const label = document.createElement('label'), input = document.createElement('input');
@@ -40,6 +48,8 @@
       ['starting', 'running', 'stopping', 'unknown'].includes(state.operation.status);
     el('view').disabled = !state?.operation?.snapshot_ready;
     el('resolve').hidden = !state?.actions.resolve;
+    document.getElementById('scan-fields').disabled = mutating || !configured || !state?.actions.scan;
+    document.getElementById('scan-submit').disabled = mutating || !state?.actions.scan;
   }
   function render(data) {
     state = data;
@@ -89,6 +99,24 @@
       pendingStart = {operation_id: crypto.randomUUID().replaceAll('-', ''), settings};
     }
     act('start', pendingStart);
+  });
+  document.getElementById('scan-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!state?.actions.scan || mutating) return;
+    const fields = new FormData(event.currentTarget), settings = {device: fields.get('device')};
+    for (const name of Object.keys(state.cv_options)) settings[name] = Number(fields.get(name));
+    if (!pendingScan || JSON.stringify(pendingScan.settings) !== JSON.stringify(settings)) {
+      pendingScan = {operation_id: crypto.randomUUID().replaceAll('-', ''), settings};
+    }
+    mutating = true; buttons();
+    const message = document.getElementById('scan-message'), error = document.getElementById('scan-error');
+    message.textContent = ''; error.textContent = '';
+    try {
+      await request('scan', pendingScan);
+      pendingScan = undefined;
+      message.textContent = 'CV scan submitted. Find its results in CV run history.';
+    } catch (e) { error.textContent = e.message; }
+    finally { mutating = false; buttons(); clearTimeout(timer); refresh(); }
   });
   for (const action of ['open', 'close']) el(action).onclick = () => act('environment/' + action, {});
   for (const action of ['stop', 'resolve']) el(action).onclick = () => {

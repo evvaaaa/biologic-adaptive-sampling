@@ -25,6 +25,34 @@ FIXED_SETTINGS = {
     "final_potential": "initial potential",
 }
 
+CV_OPTIONS = {
+    "initial_potential": {"label": "Initial potential (V)", "default": 0, "min": -1, "max": 1},
+    "upper_vertex_potential": {"label": "Upper vertex (V)", "default": 1, "min": -1, "max": 1},
+    "lower_vertex_potential": {"label": "Lower vertex (V)", "default": -1, "min": -1, "max": 1},
+    "final_potential": {"label": "Final potential (V)", "default": 0, "min": -1, "max": 1},
+    "scan_rate": {"label": "Scan rate (V/s)", "default": 0.1, "min": 0.000001, "max": 1000},
+    "step_size": {"label": "Step size (V)", "default": 0.002, "min": 0.000001, "max": 1},
+    "cycles": {"label": "Cycles", "default": 1, "min": 1, "max": 100000},
+    "timeout": OPTIONS["timeout"],
+}
+
+
+def validate_cv_settings(settings):
+    if not isinstance(settings, dict) or set(settings) != {"device", *CV_OPTIONS}:
+        raise ValueError("Provide a device and exactly the supported CV settings.")
+    if settings["device"] not in [device["id"] for device in DEVICES]:
+        raise ValueError("Select a supported BioLogic device.")
+    for name, spec in CV_OPTIONS.items():
+        value = settings[name]
+        if (type(value) not in ((int,) if name == "cycles" else (int, float))
+                or not math.isfinite(value) or not spec["min"] <= value <= spec["max"]):
+            raise ValueError(f"{spec['label']} must be between {spec['min']} and {spec['max']}.")
+    low, high = settings["lower_vertex_potential"], settings["upper_vertex_potential"]
+    if low >= high or not all(low <= settings[key] <= high for key in
+                              ("initial_potential", "final_potential")):
+        raise ValueError("The lower vertex must be below the upper vertex, and initial and final potentials must lie between them.")
+    return dict(settings)
+
 
 def checked_reply(reply: dict) -> dict:
     if not reply.get("success", True):

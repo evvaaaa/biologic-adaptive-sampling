@@ -26,6 +26,8 @@ def make_server(controller, host="127.0.0.1", port=8081):
                 path = urlsplit(self.path).path
                 if path == "/start":
                     return controller.start(payload)
+                if path == "/scan":
+                    return controller.scan(payload)
                 if path == "/stop":
                     return controller.stop(payload)
                 if path == "/resolve":

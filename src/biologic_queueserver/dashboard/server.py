@@ -59,6 +59,7 @@ def make_server(dashboard: Dashboard, host: str = "127.0.0.1", port: int = 8080)
                 path = urlsplit(self.path).path
                 actions = {
                     "/api/control/start": "/start",
+                    "/api/control/scan": "/scan",
                     "/api/control/stop": "/stop",
                     "/api/control/resolve": "/resolve",
                     "/api/control/environment/open": "/environment/open",
